@@ -712,6 +712,7 @@ export class PaymentService {
 
 
     async applyAddressSnapshot(p: Payment) {
+        // FIXME: Faturalama esnasında geçerli bir fatura adresi sağlanmadığında hata fırlatılıyor. Bunu düzeltmek lazım
         if (!p.billingAddressId) {
             throw new BadRequestException('Valid billing address ID is required for payment init');
         }
