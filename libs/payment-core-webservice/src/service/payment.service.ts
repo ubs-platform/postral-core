@@ -46,6 +46,8 @@ export class PaymentService {
 
     // Default olarak 15 dakikadır uzun süredir bekleyen ödemeler FAILED olarak işaretlenir. BU süre env ile değiştirilebilir. (ms cinsinden)
     private readonly PAYMENT_EXPIRE_MS = parseInt(process.env["PAYMENT_EXPIRE_MS"] || "") || 15 * 60 * 1000;
+    updatePaymentByOperationStatusesMap = new Map<string, Promise<PaymentDTO>>();
+    onPaymentCompletedInflightMap: Map<string, Promise<void>> = new Map();
 
     constructor(
         @InjectRepository(Payment)
@@ -367,9 +369,7 @@ export class PaymentService {
         p.taxes = TaxCalculationUtil.mergeTaxesByPercent(taxesFromItems).map((a) => this.paymentTaxMapper.toEntity(a));
         p.includeInReportDigestion = true;
 
-        await this.applyItemSellerSnapshots(p.items);
-        await this.applyAccountSnapshot(customerAccount, p);
-        await this.applyAddressSnapshot(p);
+        await this.applySnapshots(p, customerAccount);
         return p;
     }
 
@@ -443,10 +443,24 @@ export class PaymentService {
         return result;
     }
 
+
+    async updatePaymentByOperationStatuses(id: string, validatePaymentOperationsInChannelWrapServices = false) {
+        const key = id + '_' + validatePaymentOperationsInChannelWrapServices;
+        if (this.updatePaymentByOperationStatusesMap.get(key)) {
+            return await this.updatePaymentByOperationStatusesMap.get(key);
+        }
+        const inflght = this.updatePaymentByOperationStatusesRaw(id, validatePaymentOperationsInChannelWrapServices);
+        this.updatePaymentByOperationStatusesMap.set(key, inflght);
+        inflght.finally(() => {
+            this.updatePaymentByOperationStatusesMap.delete(key);
+        });
+        return await inflght;
+    }
+
     // Güncellenmiş ödeme operasyon durumlarına göre ödemeyi günceller
     // checkOperations=false: operasyon durumları zaten güncel (cron'dan geliyorsa)
     // checkOperations=true: önce operasyonları güncelle, sonra ödemeyi kontrol et (webhook'tan geliyorsa)
-    async updatePaymentByOperationStatuses(id: string, validatePaymentOperationsInChannelWrapServices = false) {
+    async updatePaymentByOperationStatusesRaw(id: string, validatePaymentOperationsInChannelWrapServices = false) {
 
         let payment = await this.findPaymentByIdRaw(id);
         if (!payment) {
@@ -530,6 +544,23 @@ export class PaymentService {
     // Ödeme COMPLETED olduğunda çalışacak ortak yan etkiler: seller order/transaction üretimi,
     // rapor digestion kuyruğuna ekleme, tamamlandı eventi ve ilgili hesaplara webhook bildirimi.
     async onPaymentCompleted(payment: Payment) {
+        const key = payment.id;
+        if (this.onPaymentCompletedInflightMap.get(key)) {
+            return await this.onPaymentCompletedInflightMap.get(key);
+        }
+        const inflight = this.onPaymentCompletedRaw(payment);
+        this.onPaymentCompletedInflightMap.set(key, inflight);
+        return await this.onPaymentCompletedInflightMap.get(key);
+    }
+
+
+    async onPaymentCompletedRaw(payment: Payment) {
+        if (payment.onCompletedEventTriggered) {
+            return;
+        }
+        payment.onCompletedEventTriggered = true;
+        await this.paymentrepo.save(payment);
+
         await this.postPaymentOperation(payment);
         const fullDto = await this.findPaymentById(payment.id, true) as PaymentFullDTO;
         this.reportDigestionService.insertPaymentToReportDigestionQueue(fullDto);
@@ -547,6 +578,9 @@ export class PaymentService {
                 });
             }
         }
+
+        payment.onCompletedEventEmitCompleted = true;
+        await this.paymentrepo.save(payment);
     }
 
     async handlePaymentOperationStatusUpdated(operationId: string) {
@@ -576,7 +610,8 @@ export class PaymentService {
         }
         let status: string;
         try {
-            status = (await this.updatePaymentByOperationStatuses(operation.paymentId, true)).paymentStatus;
+            // FIXME: updatePaymentByOperationStatuses may return undefined, need to handle that case explicitly
+            status = (await this.updatePaymentByOperationStatuses(operation.paymentId, true))!.paymentStatus;
         } catch (error) {
             console.error(`Error checking payment ${operation.paymentId} on return:`, error);
             status = (await this.findPaymentByIdRaw(operation.paymentId))?.paymentStatus ?? 'WAITING';
@@ -687,10 +722,13 @@ export class PaymentService {
         payment.taxes = [];
         // Snapshotların oluşturulması için customerAccount ve billingAddress alınır
         const customerAccount = await this.accountService.fetchOne(customerAccountId);
-        await this.applyItemSellerSnapshots(payment.items);
-        await this.applyAccountSnapshot(customerAccount, payment);
-        await this.applyAddressSnapshot(payment);
+        if (!customerAccount) {
+            throw new NotFoundException(`Customer account ${customerAccountId} not found for billing payment`);
+        }
+        await this.applySnapshots(payment, customerAccount);
 
+        // generateSellerPaymentOrders kayıtlı entity'yi kullanır; snapshot ID'leri mapper'larda
+        // relation nesnelerinden okunur (TypeORM save sonrası FK property'lerini doldurmaz).
         const saved = await this.paymentrepo.save(payment);
         // await this.generateAccountPaymentTransactions(saved.id);
         await this.paymentOperationManagementService.createOpenPaymentOperation(saved.id, totalAmount, currency);
@@ -711,24 +749,41 @@ export class PaymentService {
     }
 
 
-    async applyAddressSnapshot(p: Payment) {
-        // FIXME: Faturalama esnasında geçerli bir fatura adresi sağlanmadığında hata fırlatılıyor. Bunu düzeltmek lazım
-        if (!p.billingAddressId) {
+    /**
+     * Ödemeye müşteri hesap/adres snapshot'larını ve her item için satıcı snapshot'larını bağlar.
+     * Kayıt cascade ile yapılır; snapshot ID'leri relation nesnelerinden okunmalıdır.
+     */
+    async applySnapshots(p: Payment, customerAccount: AccountDTO) {
+        await this.applyItemSellerSnapshots(p.items);
+        await this.applyAccountSnapshot(customerAccount, p);
+        await this.applyAddressSnapshot(p, customerAccount);
+    }
+
+    /**
+     * Fatura adresi verilmemişse müşterinin varsayılan adresi kullanılır
+     * (ör. faturalama sekansındaki komisyon/hakediş ödemeleri).
+     */
+    async applyAddressSnapshot(p: Payment, customerAccount?: AccountDTO) {
+        let addressId = p.billingAddressId || customerAccount?.defaultAddressId;
+        if (!addressId && p.customerAccountId) {
+            const account = await this.accountService.fetchOne(p.customerAccountId);
+            addressId = account?.defaultAddressId;
+        }
+        if (!addressId) {
             throw new BadRequestException('Valid billing address ID is required for payment init');
         }
-        const address = await this.addressService.fetchOne(p.billingAddressId); // Faturalama adresi var mı kontrol et
+        const address = await this.addressService.fetchOne(addressId);
         if (!address) {
             throw new NotFoundException('Billing address not found');
         }
 
-        p.customerSnapshotAddress = await this.invoiceAddressMapper.toEntityFromAccountAddress(address);
+        p.billingAddressId = addressId;
+        p.customerSnapshotAddress = this.invoiceAddressMapper.toEntityFromAccountAddress(address);
     }
 
     async applyAccountSnapshot(customerAccount: AccountDTO, p: Payment) {
-        const accountSnapshot = await this.invoiceAccountMapper.toEntityFromNormalAccount(customerAccount, true);
-        p.customerSnapshotAccount = accountSnapshot;
+        p.customerSnapshotAccount = this.invoiceAccountMapper.toEntityFromNormalAccount(customerAccount, true);
     }
-
 
     async applyItemSellerSnapshots(items: PostralPaymentItem[]) {
         const realAccountMapByRealId = new Map<string, AccountDTO>();

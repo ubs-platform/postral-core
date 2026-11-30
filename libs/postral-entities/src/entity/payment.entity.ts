@@ -163,6 +163,12 @@ export class Payment {
     @Column({ default: false })
     failOnPaymentChannelFailure: boolean = false;
 
+    @Column({ default: false })
+    onCompletedEventTriggered: boolean = false;
+
+    @Column({ default: false })
+    onCompletedEventEmitCompleted: boolean = false;
+
     get customerAccountName(): string {
         return this.customerAccount ? this.customerAccount.name : '';
     }

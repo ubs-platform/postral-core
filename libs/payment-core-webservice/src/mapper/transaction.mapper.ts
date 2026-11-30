@@ -26,10 +26,11 @@ export class TransactionMapper {
         transaction.paymentStatus = payment.paymentStatus;
         transaction.transactionType = payment.type === 'PURCHASE' ? 'CREDIT_TO_SELLER' : 'DEBIT_FROM_SELLER';
         transaction.openPayment = payment.openPayment;
-        transaction.sellerSnapshotAccountId = paymentItem.sellerSnapshotAccountId;
-        transaction.sellerSnapshotAddressId = paymentItem.sellerSnapshotAddressId;
-        transaction.customerSnapshotAccountId = payment.customerSnapshotAccountId;
-        transaction.customerSnapshotAddressId = payment.customerSnapshotAddressId;
+        transaction.sellerSnapshotAccountId = paymentItem.sellerSnapshotAccountId ?? paymentItem.sellerSnapshotAccount?.id;
+        transaction.sellerSnapshotAddressId = paymentItem.sellerSnapshotAddressId ?? paymentItem.sellerSnapshotAddress?.id;
+        // Yeni kaydedilmiş entity'de FK property boş kalır; relation nesnesinden okunur
+        transaction.customerSnapshotAccountId = payment.customerSnapshotAccountId ?? payment.customerSnapshotAccount?.id;
+        transaction.customerSnapshotAddressId = payment.customerSnapshotAddressId ?? payment.customerSnapshotAddress?.id;
         return transaction;
     }
 

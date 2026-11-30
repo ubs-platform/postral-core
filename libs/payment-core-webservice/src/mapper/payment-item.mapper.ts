@@ -78,8 +78,9 @@ export class PaymentItemMapper {
                 refundCount: a.refundCount,
                 appComissionAmount: a.appComissionAmount,
                 appComissionPercent: a.appComissionPercent,
-                sellerSnapshotAccountId: a.sellerSnapshotAccountId,
-                sellerSnapshotAddressId: a.sellerSnapshotAddressId,
+                // Yeni kaydedilmiş entity'de FK property boş kalır; relation nesnesinden okunur
+                sellerSnapshotAccountId: a.sellerSnapshotAccountId ?? a.sellerSnapshotAccount?.id,
+                sellerSnapshotAddressId: a.sellerSnapshotAddressId ?? a.sellerSnapshotAddress?.id,
                 sellerSnapshotAccount: a.sellerSnapshotAccount ? this.invoiceAccountMapper.toDto(a.sellerSnapshotAccount) : undefined,
                 sellerSnapshotAddress: a.sellerSnapshotAddress ? this.invoiceAddressMapper.toDto(a.sellerSnapshotAddress) : undefined,
             });

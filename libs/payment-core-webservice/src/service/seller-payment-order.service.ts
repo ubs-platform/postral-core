@@ -11,6 +11,25 @@ import { ArrayToObjectUtil, TaxCalculationUtil } from '@tk-postral/common-utils'
 import { SellerPaymentOrder } from '@tk-postral/postral-entities';
 import { exec } from 'child_process';
 
+type SnapshotIds = Pick<
+    SellerPaymentOrderDTO,
+    'sellerSnapshotAccountId' | 'sellerSnapshotAddressId' | 'customerSnapshotAccountId' | 'customerSnapshotAddressId'
+>;
+
+const SNAPSHOT_ID_FIELDS: (keyof SnapshotIds)[] = [
+    'sellerSnapshotAccountId',
+    'sellerSnapshotAddressId',
+    'customerSnapshotAccountId',
+    'customerSnapshotAddressId',
+];
+
+/** keepExisting: kaynakta boş olan alanlar hedefteki değeri ezmez */
+function copySnapshotIds(source: SnapshotIds, target: SnapshotIds, keepExisting = false) {
+    for (const field of SNAPSHOT_ID_FIELDS) {
+        target[field] = keepExisting ? (source[field] ?? target[field]) : source[field];
+    }
+}
+
 @Injectable()
 export class SellerPaymentOrderService {
     constructor(
@@ -29,10 +48,7 @@ export class SellerPaymentOrderService {
         dto.paymentStatus = entity.paymentStatus;
         dto.untaxedAmount = entity.untaxedAmount;
         dto.taxAmount = entity.taxAmount;
-        dto.sellerSnapshotAccountId = entity.sellerSnapshotAccountId;
-        dto.sellerSnapshotAddressId = entity.sellerSnapshotAddressId;
-        dto.customerSnapshotAccountId = entity.customerSnapshotAccountId;
-        dto.customerSnapshotAddressId = entity.customerSnapshotAddressId;
+        copySnapshotIds(entity, dto);
         return dto;
     }
 
@@ -57,10 +73,7 @@ export class SellerPaymentOrderService {
         entity.sellerOrderType = dto.transactionType;
         entity.operationNote = dto.operationNote;
         entity.openPayment = dto.openPayment ?? false;
-        entity.sellerSnapshotAccountId = dto.sellerSnapshotAccountId;
-        entity.sellerSnapshotAddressId = dto.sellerSnapshotAddressId;
-        entity.customerSnapshotAccountId = dto.customerSnapshotAccountId;
-        entity.customerSnapshotAddressId = dto.customerSnapshotAddressId;
+        copySnapshotIds(dto, entity);
         return entity;
     }
 
@@ -85,10 +98,8 @@ export class SellerPaymentOrderService {
             existing.updatedAt = new Date();
             existing.errorStatus = tr.errorStatus;
             existing.operationNote = tr.operationNote;
-            existing.sellerSnapshotAccountId = tr.sellerSnapshotAccountId;
-            existing.sellerSnapshotAddressId = tr.sellerSnapshotAddressId;
-            existing.customerSnapshotAccountId = tr.customerSnapshotAccountId;
-            existing.customerSnapshotAddressId = tr.customerSnapshotAddressId;
+            // Gelen kayıtta snapshot yoksa mevcut bağlantı silinmez
+            copySnapshotIds(tr, existing, true);
             // exec(`kdialog --msgbox "sellerSnapshotAccountId: ${existing.sellerSnapshotAccountId} customerSnapshotAccountId: ${existing.customerSnapshotAccountId} sellerSnapshotAddressId: ${existing.sellerSnapshotAddressId} customerSnapshotAddressId: ${existing.customerSnapshotAddressId} "   `);
 
             await repository.save(existing);
@@ -137,11 +148,8 @@ export class SellerPaymentOrderService {
                         errorStatus: object.errorStatus,
                         operationNote: object.operationNote,
                         transactionType: object.transactionType,
-                        customerSnapshotAccountId: object.customerSnapshotAccountId,
-                        customerSnapshotAddressId: object.customerSnapshotAddressId,
-                        sellerSnapshotAccountId: object.sellerSnapshotAccountId,
-                        sellerSnapshotAddressId: object.sellerSnapshotAddressId,
                     } as SellerPaymentOrderDTO;
+                    copySnapshotIds(object, mappingObject[key]);
                 }
                 const ptdto = mappingObject[key] as SellerPaymentOrderDTO;
                 ptdto.amount += object.amount;

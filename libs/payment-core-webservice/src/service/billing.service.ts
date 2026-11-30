@@ -83,84 +83,83 @@ export class BillingService {
     // Vergi'yi yine platform ödeyeceği için netRevenue kullanılmaz.
     // Vergi oranı admin settings'ten alınır, faturaya tek bir item olarak eklenir.
     // ─────────────────────────────────────────────────────────────
-    private async createCommissionBillingForSeller(
-        sellerAccountId: string,
-        currency: string,
-        settings: AdminSettingsDto,
-    ) {
-        const reports = await this.findUnbilledReports('PLATFORM_SELLER', sellerAccountId, currency);
-        if (reports.length === 0) return;
-
-        const totalCommission = reports.reduce(
-            (sum, r) => AmountCalculationUtil.addNumberValues(sum, r.netSaleAmount || 0),
-            0,
-        );
-        if (totalCommission <= 0) {
-            this.logger.log(`Commission billing skipped for seller ${sellerAccountId} (${currency}): total is ${totalCommission}`);
-            return;
-        }
-
-        const periodDesc = this.buildPeriodDesc(reports);
-        const taxRate = settings.comissionItemTax?.variations?.[0]?.taxRate ?? 0;
-
-        const payment = await this.paymentService.createBillingPayment({
+    private createCommissionBillingForSeller(sellerAccountId: string, currency: string, settings: AdminSettingsDto) {
+        return this.createBillingForSeller(sellerAccountId, currency, {
+            label: 'Commission',
+            reportType: 'PLATFORM_SELLER',
+            amountOf: (r) => r.netSaleAmount || 0,
             // Komisyonu satıcı öder: satıcı müşteri, platform satıcı konumunda
             customerAccountId: sellerAccountId,
             sellerAccountId: settings.billingAccountId!,
-            totalAmount: totalCommission,
-            currency,
             itemId: 'BILLING_COMMISSION',
-            itemName: `Komisyon Faturası: ${periodDesc}`,
-            taxRate,
+            itemName: (period) => `Komisyon Faturası: ${period}`,
+            taxRate: settings.comissionItemTax?.variations?.[0]?.taxRate ?? 0,
         });
-
-        await this.markReportsAsBilled(reports);
-        this.logger.log(
-            `Commission billing payment created: ${payment.id} for seller ${sellerAccountId} (${currency}), amount: ${totalCommission}, covering ${reports.length} reports`,
-        );
     }
 
     // ─────────────────────────────────────────────────────────────
     // Hakediş faturası: Platform → Satıcıya öder
-    // Günlük SELLER raporlarındaki netRevenueWithoutExpense toplanır
+    // Günlük SELLER raporlarındaki netRevenueWithoutExpenseTaxed toplanır
     // ─────────────────────────────────────────────────────────────
-    private async createEarningsBillingForSeller(
-        sellerAccountId: string,
-        currency: string,
-        settings: AdminSettingsDto,
-    ) {
-        const reports = await this.findUnbilledReports('SELLER', sellerAccountId, currency);
-        if (reports.length === 0) return;
-
-        const totalEarnings = reports.reduce(
-            (sum, r) => AmountCalculationUtil.addNumberValues(sum, r.netRevenueWithoutExpenseTaxed || 0),
-            0,
-        );
-        if (totalEarnings <= 0) {
-            this.logger.log(`Earnings billing skipped for seller ${sellerAccountId} (${currency}): total is ${totalEarnings}`);
-            return;
-        }
-
-        const periodDesc = this.buildPeriodDesc(reports);
-
-        const payment = await this.paymentService.createBillingPayment({
+    private createEarningsBillingForSeller(sellerAccountId: string, currency: string, settings: AdminSettingsDto) {
+        return this.createBillingForSeller(sellerAccountId, currency, {
+            label: 'Earnings',
+            reportType: 'SELLER',
+            amountOf: (r) => r.netRevenueWithoutExpenseTaxed || 0,
             // Hakediş: platform ödüyor, satıcı alıyor
             customerAccountId: settings.billingAccountId!,
             sellerAccountId: sellerAccountId,
-            totalAmount: totalEarnings,
-            currency,
             itemId: 'BILLING_EARNINGS',
-            itemName: `Hakediş: ${periodDesc}`,
+            itemName: (period) => `Hakediş: ${period}`,
             taxRate: 0,
+        });
+    }
+
+    /**
+     * Satıcının faturalanmamış günlük raporlarını toplayıp tek item'lı bir faturalama ödemesi oluşturur
+     * ve raporları faturalandı olarak işaretler.
+     */
+    private async createBillingForSeller(
+        ownerAccountId: string,
+        currency: string,
+        cfg: {
+            label: string;
+            reportType: 'SELLER' | 'PLATFORM_SELLER';
+            amountOf: (report: Report) => number;
+            customerAccountId: string;
+            sellerAccountId: string;
+            itemId: string;
+            itemName: (periodDesc: string) => string;
+            taxRate: number;
+        },
+    ) {
+        const reports = await this.findUnbilledReports(cfg.reportType, ownerAccountId, currency);
+        if (reports.length === 0) return;
+
+        const total = reports.reduce(
+            (sum, r) => AmountCalculationUtil.addNumberValues(sum, cfg.amountOf(r)),
+            0,
+        );
+        if (total <= 0) {
+            this.logger.log(`${cfg.label} billing skipped for seller ${ownerAccountId} (${currency}): total is ${total}`);
+            return;
+        }
+
+        const payment = await this.paymentService.createBillingPayment({
+            customerAccountId: cfg.customerAccountId,
+            sellerAccountId: cfg.sellerAccountId,
+            totalAmount: total,
+            currency,
+            itemId: cfg.itemId,
+            itemName: cfg.itemName(this.buildPeriodDesc(reports)),
+            taxRate: cfg.taxRate,
         });
 
         await this.markReportsAsBilled(reports);
         this.logger.log(
-            `Earnings billing payment created: ${payment.id} for seller ${sellerAccountId} (${currency}), amount: ${totalEarnings}, covering ${reports.length} reports`,
+            `${cfg.label} billing payment created: ${payment.id} for seller ${ownerAccountId} (${currency}), amount: ${total}, covering ${reports.length} reports`,
         );
     }
-
-
 
     // ─────────────────────────────────────────────────────────────
     // Helpers
