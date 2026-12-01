@@ -29,4 +29,33 @@ describe('Platform billing account', () => {
         expect(reports.where).toHaveBeenCalledTimes(1);
         expect(reports.where).toHaveBeenCalledWith('rq.ownerAccountId = :ownerAccountId', { ownerAccountId: 'own-seller' });
     });
+
+    it('keeps billing other sellers and earnings when one commission billing fails', async () => {
+        const builder = {
+            select: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(),
+            getRawMany: jest.fn().mockResolvedValue([{ ownerAccountId: 'seller-a' }, { ownerAccountId: 'seller-b' }]),
+        };
+        const module = await Test.createTestingModule({ providers: [
+            BillingService,
+            { provide: getRepositoryToken(Report), useValue: {} },
+            { provide: getRepositoryToken(ReportQuery), useValue: { createQueryBuilder: () => builder } },
+            { provide: AdminSettingsService, useValue: {} },
+            { provide: PaymentService, useValue: {} },
+        ] }).compile();
+        const service = module.get(BillingService) as any;
+        jest.spyOn(service, 'getDistinctUnbilledCurrencies').mockResolvedValue(['TRY']);
+        const commission = jest.spyOn(service, 'createCommissionBillingForSeller')
+            .mockImplementation(async (sellerId: unknown) => {
+                if (sellerId === 'seller-a') throw new Error('missing default address');
+            });
+        const earnings = jest.spyOn(service, 'createEarningsBillingForSeller').mockResolvedValue(undefined);
+        const settings = Object.assign(new AdminSettingsDto(), { billingAccountId: 'platform' });
+
+        await expect(service.runBilling(settings, 'THROW')).rejects.toThrow(/1 failure.*seller-a.*missing default address/);
+        expect(commission).toHaveBeenCalledWith('seller-b', 'TRY', settings);
+        expect(earnings).toHaveBeenCalledWith('seller-a', 'TRY', settings);
+        expect(earnings).toHaveBeenCalledWith('seller-b', 'TRY', settings);
+
+        await expect(service.runBilling(settings)).resolves.toBeUndefined();
+    });
 });

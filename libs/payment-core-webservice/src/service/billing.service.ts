@@ -1,8 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
-import { Report, ReportQuery } from '@tk-postral/postral-entities';
+import { Report, ReportPaymentRelation, ReportQuery } from '@tk-postral/postral-entities';
 import { AdminSettingsService } from './admin-settings.service';
 import { AdminSettingsDto } from '@tk-postral/payment-common';
 import { AmountCalculationUtil } from '@tk-postral/common-utils';
@@ -65,16 +65,44 @@ export class BillingService {
             return;
         }
 
+        // Bir satıcıdaki hata (ör. eksik varsayılan adres) diğer satıcıların ve diğer fatura türünün
+        // oluşmasını engellememeli; hatalar toplanıp sonda raporlanır.
+        const failures: string[] = [];
+        const attempt = async (label: string, ownerAccountId: string, currency: string, fn: () => Promise<void>) => {
+            try {
+                await fn();
+            } catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                failures.push(`${label} ${ownerAccountId} (${currency}): ${message}`);
+                this.logger.error(
+                    `${label} billing failed for seller ${ownerAccountId} (${currency}): ${err instanceof Error ? err.stack : message}`,
+                );
+            }
+        };
+
         for (const { ownerAccountId } of sellerRows) {
             if (ownerAccountId === resolvedSettings.billingAccountId) continue;
-            const currencies = await this.getDistinctUnbilledCurrencies(ownerAccountId);
+            let currencies: string[];
+            try {
+                currencies = await this.getDistinctUnbilledCurrencies(ownerAccountId);
+            } catch (err) {
+                failures.push(`currencies ${ownerAccountId}: ${err instanceof Error ? err.message : String(err)}`);
+                this.logger.error(`runBilling: could not list currencies for seller ${ownerAccountId}`, err as Error);
+                continue;
+            }
             for (const currency of currencies) {
-                await this.createCommissionBillingForSeller(ownerAccountId, currency, resolvedSettings);
-                await this.createEarningsBillingForSeller(ownerAccountId, currency, resolvedSettings);
+                await attempt('Commission', ownerAccountId, currency,
+                    () => this.createCommissionBillingForSeller(ownerAccountId, currency, resolvedSettings));
+                await attempt('Earnings', ownerAccountId, currency,
+                    () => this.createEarningsBillingForSeller(ownerAccountId, currency, resolvedSettings));
             }
         }
 
-        this.logger.log(`runBilling: Completed for ${sellerRows.length} seller(s).`);
+        this.logger.log(`runBilling: Completed for ${sellerRows.length} seller(s), ${failures.length} failure(s).`);
+        // Manuel (admin panelinden) tetiklemede hatalar sessizce kaybolmasın.
+        if (failures.length > 0 && onMissingConfig === "THROW") {
+            throw new Error(`runBilling finished with ${failures.length} failure(s): ${failures.join(' | ')}`);
+        }
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -132,40 +160,84 @@ export class BillingService {
             itemName: (periodDesc: string) => string;
             taxRate: number;
         },
-    ) {
-        const reports = await this.findUnbilledReports(cfg.reportType, ownerAccountId, currency);
-        if (reports.length === 0) return;
+    ): Promise<void> {
+        // Raporların seçilmesi, fatura ödemesinin oluşturulması ve raporların işaretlenmesi tek transaction'da:
+        // herhangi bir adım patlarsa fatura da geri alınır ve raporlar bir sonraki turda tekrar denenir.
+        // Raporlar FOR UPDATE ile kilitlendiği için eşzamanlı bir billing turu aynı raporları faturalayamaz.
+        await this.reportRepo.manager.transaction(async manager => {
+            const reports = await this.findBillableReports(manager, cfg.label, cfg.reportType, ownerAccountId, currency);
+            if (reports.length === 0) return;
 
-        const total = reports.reduce(
-            (sum, r) => AmountCalculationUtil.addNumberValues(sum, cfg.amountOf(r)),
-            0,
-        );
-        if (total <= 0) {
-            this.logger.log(`${cfg.label} billing skipped for seller ${ownerAccountId} (${currency}): total is ${total}`);
-            return;
-        }
+            const total = reports.reduce(
+                (sum, r) => AmountCalculationUtil.addNumberValues(sum, cfg.amountOf(r)),
+                0,
+            );
+            if (total <= 0) {
+                this.logger.log(`${cfg.label} billing skipped for seller ${ownerAccountId} (${currency}): total is ${total}`);
+                return;
+            }
 
-        const payment = await this.paymentService.createBillingPayment({
-            customerAccountId: cfg.customerAccountId,
-            sellerAccountId: cfg.sellerAccountId,
-            totalAmount: total,
-            currency,
-            itemId: cfg.itemId,
-            itemName: cfg.itemName(this.buildPeriodDesc(reports)),
-            taxRate: cfg.taxRate,
+            const payment = await this.paymentService.createBillingPayment({
+                customerAccountId: cfg.customerAccountId,
+                sellerAccountId: cfg.sellerAccountId,
+                totalAmount: total,
+                currency,
+                itemId: cfg.itemId,
+                itemName: cfg.itemName(this.buildPeriodDesc(reports)),
+                taxRate: cfg.taxRate,
+            }, manager);
+
+            await this.markReportsAsBilled(manager, reports);
+            this.logger.log(
+                `${cfg.label} billing payment created: ${payment.id} for seller ${ownerAccountId} (${currency}), amount: ${total}, covering ${reports.length} reports`,
+            );
         });
-
-        await this.markReportsAsBilled(reports);
-        this.logger.log(
-            `${cfg.label} billing payment created: ${payment.id} for seller ${ownerAccountId} (${currency}), amount: ${total}, covering ${reports.length} reports`,
-        );
     }
 
     // ─────────────────────────────────────────────────────────────
     // Helpers
     // ─────────────────────────────────────────────────────────────
 
+    /**
+     * Faturalanmamış günlük raporları kilitleyerek getirir; digestion'ı tamamlanmamış
+     * (WAITING / DIGESTING) ya da hatalı (FAILED) ilişkisi olan raporları dışarıda bırakır.
+     * Aksi halde yarım rapor faturalanır ve sonradan işlenen tutarlar hiç faturalanmaz.
+     */
+    private async findBillableReports(
+        manager: EntityManager,
+        label: string,
+        reportType: 'SELLER' | 'PLATFORM_SELLER',
+        ownerAccountId: string,
+        currency: string,
+    ): Promise<Report[]> {
+        const reports = await this.findUnbilledReports(manager, reportType, ownerAccountId, currency);
+        if (reports.length === 0) return reports;
+
+        const blockedRows = await manager
+            .getRepository(ReportPaymentRelation)
+            .createQueryBuilder('rel')
+            .select('rel.reportId', 'reportId')
+            .addSelect('rel.digestionStatus', 'digestionStatus')
+            .where('rel.reportId IN (:...reportIds)', { reportIds: reports.map(r => r.id) })
+            .andWhere("rel.digestionStatus IN ('WAITING', 'DIGESTING', 'FAILED')")
+            .groupBy('rel.reportId')
+            .addGroupBy('rel.digestionStatus')
+            .getRawMany<{ reportId: string; digestionStatus: string }>();
+        if (blockedRows.length === 0) return reports;
+
+        const blocked = new Set(blockedRows.map(row => row.reportId));
+        const blockedDesc = reports
+            .filter(r => blocked.has(r.id))
+            .map(r => `${r.periodLabel}[${blockedRows.filter(row => row.reportId === r.id).map(row => row.digestionStatus).join(',')}]`)
+            .join(', ');
+        this.logger.warn(
+            `${label} billing for seller ${ownerAccountId} (${currency}) skips ${blocked.size} report(s) with unfinished or failed digestion: ${blockedDesc}`,
+        );
+        return reports.filter(r => !blocked.has(r.id));
+    }
+
     private async findUnbilledReports(
+        manager: EntityManager,
         reportType: 'SELLER' | 'PLATFORM_SELLER',
         ownerAccountId: string,
         currency: string,
@@ -173,8 +245,10 @@ export class BillingService {
         // Bugünün tarihi dışarıda bırakılıyor: gün henüz tamamlanmamış olabilir,
         // gece yarısına yakın satışlar digestion kuyruğunda bekliyor olabilir.
         const todayLabel = this.todayPeriodLabel();
-        return await this.reportRepo
+        return await manager
+            .getRepository(Report)
             .createQueryBuilder('r')
+            .setLock('pessimistic_write')
             .innerJoin('r.query', 'rq')
             .where('rq.ownerAccountId = :ownerAccountId', { ownerAccountId })
             .andWhere("rq.dateGrouping = 'DAILY'")
@@ -213,9 +287,9 @@ export class BillingService {
         return `${y}-${m}-${d}`;
     }
 
-    private async markReportsAsBilled(reports: Report[]): Promise<void> {
+    private async markReportsAsBilled(manager: EntityManager, reports: Report[]): Promise<void> {
         if (reports.length === 0) return;
-        await this.reportRepo.update(
+        await manager.getRepository(Report).update(
             { id: In(reports.map(r => r.id)) },
             { billedAt: new Date() },
         );

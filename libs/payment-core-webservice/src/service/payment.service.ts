@@ -682,7 +682,7 @@ export class PaymentService {
         itemId: string;
         itemName: string;
         taxRate: number;
-    }): Promise<Payment> {
+    }, manager?: EntityManager): Promise<Payment> {
         const { customerAccountId, sellerAccountId, totalAmount, currency, itemId, itemName, taxRate } = params;
 
         const taxDto = TaxCalculationUtil.generateTaxDto(taxRate.toString(), totalAmount, taxRate, null);
@@ -729,10 +729,12 @@ export class PaymentService {
 
         // generateSellerPaymentOrders kayıtlı entity'yi kullanır; snapshot ID'leri mapper'larda
         // relation nesnelerinden okunur (TypeORM save sonrası FK property'lerini doldurmaz).
-        const saved = await this.paymentrepo.save(payment);
+        // manager verilirse (billing transaction'ı) tüm kayıtlar aynı transaction içinde yapılır;
+        // böylece rapor işaretleme başarısız olursa yarım fatura kalmaz.
+        const saved = await (manager ? manager.getRepository(Payment) : this.paymentrepo).save(payment);
         // await this.generateAccountPaymentTransactions(saved.id);
-        await this.paymentOperationManagementService.createOpenPaymentOperation(saved.id, totalAmount, currency);
-        await this.generateSellerPaymentOrders(saved);
+        await this.paymentOperationManagementService.createOpenPaymentOperation(saved.id, totalAmount, currency, manager);
+        await this.generateSellerPaymentOrders(saved, manager);
         // await this.accountPaymentTransactionService.fromPayment(this.paymentMapper.toFullDto(saved));
         return saved;
     }

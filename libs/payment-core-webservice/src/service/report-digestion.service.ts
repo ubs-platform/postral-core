@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Not, Repository } from 'typeorm';
+import { In, LessThan, Not, Repository } from 'typeorm';
 import { Report, ReportQuery, ReportComission, ReportTaxGroup, PaymentChannelOperation, ReportPaymentRelation, ReportExpense, ReportPlatform, ExternalPlatform } from '@tk-postral/postral-entities';
 import { BaseReport, ITEM_CLASS_COMISSION_PREFIX, PaymentFullDTO, PLATFORM_COMISSION_TOTAL, EXTERNAL_PLATFORM_COMISSION_PREFIX, EXTERNAL_ITEM_CLASS_COMISSION_PREFIX, PAYMENT_SERVICE_FEE, PAYMENT_CHANNEL_FEE_PREFIX, REPORT_TOTAL, ReportDateGrouping, ReportType, POSTRAL_INSTANCE } from '@tk-postral/payment-common';
 import { AmountCalculationUtil } from '@tk-postral/common-utils';
@@ -22,6 +22,8 @@ import Big from 'big.js';
 export class ReportDigestionService {
 
     private readonly logger = new Logger(ReportDigestionService.name);
+    /** Bu süreden uzun DIGESTING'de kalan ilişkiler çökmüş bir digestion'dan kalmış sayılır. */
+    private static readonly STALE_DIGESTION_MS = 30 * 60 * 1000;
     private reportsFetchInflight = new Map<string, Promise<Report>>();
     checkingRelations: any;
 
@@ -678,12 +680,13 @@ export class ReportDigestionService {
             return;
         }
         this.checkingRelations = true;
+        const digestionId = Date.now() + '_' + randomUUID();
         try {
+            await this.failStaleDigestingRelations();
             // DigestionID ile birden fazla instance varsa aynı raporu işlemesinler diye kontrol yapıyorum. 
             // DigestionId'ye sahip olan raporları işleyecek instance'ı seçiyorum, diğerlerini bekletiyorum. 
             // DigestionId'li raporları işleyecek instance'ı seçerken de zaten digestionId'si olan raporları dikkate almıyorum, 
             // böylece aynı raporu birden fazla instance'ın işlemesini engelliyorum.
-            const digestionId = Date.now() + '_' + randomUUID();
 
             // DIGESTING (zaten işlenenleri) alıyorum ve bir sonraki query'de onlara dokunmuyorum. Çünkü birden fazla instance aynı raporu işleyebilir, bu da hesaplama hatalarına neden olacak.
             const alreadyWorkingReports = (
@@ -718,64 +721,108 @@ export class ReportDigestionService {
 
             const platforms = new Map<string, ExternalPlatform>();
             for (const relation of relationsWaiting) {
-                const payment = await this.paymentCommonService.findPaymentById(relation.paymentId, true) as PaymentFullDTO;
-                const freshReport = await this.reportRepo.findOne({ where: { id: relation.reportId }, relations: ['query'] });
-                if (!freshReport) {
-                    this.logger.warn(`Report ${relation.reportId} bulunamadı, atlanıyor`);
-                    continue;
+                try {
+                    await this.digestRelation(relation, platforms);
+                } catch (err) {
+                    // Tek bir ilişkideki hata tüm partiyi DIGESTING'de bırakmamalı; aksi halde bu raporlara
+                    // gelen yeni ödemeler de (alreadyWorkingReports) sonsuza kadar işlenmez.
+                    // Hesaplama yarıda kalmış olabileceği için otomatik WAITING'e alınmaz: FAILED işaretlenir,
+                    // billing bu raporu atlar ve rapor yeniden oluşturma (reconstruction) ile düzeltilir.
+                    this.logger.error(
+                        `Digestion failed for relation ${relation.id} (report ${relation.reportId}, payment ${relation.paymentId}): ${err instanceof Error ? err.stack : JSON.stringify(err)}`,
+                    );
+                    await this.reportPaymentRelationRepo.update(
+                        { id: relation.id, digestionId },
+                        { digestionStatus: 'FAILED', digestionId: '', digestionCompletedAt: new Date() },
+                    );
                 }
-                const accountId = freshReport.query?.ownerAccountId;
-                if (!accountId) {
-                    this.logger.warn(`Report ${freshReport.id} has no query ownerAccountId, skipping digestion`);
-                    continue;
-                }
-                const flag = payment.includeInReportDigestion;
-                if (flag && freshReport.reportType === "SELLER") {
-                    const platform = await this.resolveReportPlatform(payment, platforms);
-                    await this.updateExpensesForReport(freshReport.id, payment, accountId, accountId, platforms);
-                    await this.updateProviderFeeExpenseForReportAccountId(freshReport.id, payment, accountId);
-                    await this.digestPayment(freshReport, payment);
-                    await this.updateTaxGroupReportByPaymentAndAccountId(freshReport.id, payment, accountId);
-                    await this.updatePaymentItemReport(freshReport.id, payment, accountId);
-                    await this.updatePlatformReport(freshReport.id, payment, platform, accountId);
-                }
-                if (flag && !payment.externalPlatformId && freshReport.reportType === "PLATFORM") {
-                    await this.updateProviderFeeExpenseForPlatformReport(freshReport.id, payment);
-                    await this.updateRefundRoundingExpense(freshReport, payment);
-
-                }
-                if (flag && (freshReport.reportType === "PLATFORM" || freshReport.reportType === "PLATFORM_SELLER")) {
-
-                    await this.digestComissionIncomeForReport(freshReport,
-                        payment,
-                        freshReport.reportType === "PLATFORM_SELLER" ? accountId : undefined);
-
-                }
-
-                if (flag && freshReport.reportType === "PLATFORM_FLOW") {
-                    const platform = await this.resolveReportPlatform(payment, platforms);
-                    await this.updateExpensesForReport(freshReport.id, payment, accountId, null, platforms);
-                    await this.updateProviderFeeExpenseForPlatformReport(freshReport.id, payment);
-                    await this.updateRefundRoundingExpense(freshReport, payment);
-                    await this.digestPlatformFlowReport(freshReport, payment);
-                    await this.updateTaxGroupReportByPaymentAndAccountId(freshReport.id, payment, null);
-                    await this.updatePaymentItemReport(freshReport.id, payment);
-                    await this.updatePlatformReport(freshReport.id, payment, platform);
-
-                }
-
-                relation.digestionStatus = 'COMPLETED';
-                relation.digestionId = '';
-                relation.digestionCompletedAt = new Date();
-                await this.reportPaymentRelationRepo.save(relation);
             }
         }
         catch (err) {
             this.logger.error(`Rapor ilişkileri kontrol edilirken hata oluştu: ${err instanceof Error ? err.stack : JSON.stringify(err)}`);
         }
         finally {
+            // Döngü dışı bir hata olduysa bu partide hiç dokunulmamış ilişkileri kuyruğa geri bırak.
+            try {
+                await this.reportPaymentRelationRepo.update(
+                    { digestionId, digestionStatus: 'DIGESTING' },
+                    { digestionStatus: 'WAITING', digestionId: '' },
+                );
+            } catch (err) {
+                this.logger.error(`Digestion batch ${digestionId} could not be released`, err as Error);
+            }
             this.checkingRelations = false;
         }
+    }
+
+    /**
+     * Instance digestion sırasında çökerse (restart, OOM) ilişkiler DIGESTING'de kalır ve ilgili
+     * raporları kalıcı olarak kilitler. Belirli süreyi aşanlar FAILED yapılır: içlerinden biri yarıda
+     * kalmış olabileceği için tekrar işlemek çift sayıma yol açabilir; rapor reconstruction ile düzeltilmeli.
+     */
+    private async failStaleDigestingRelations() {
+        const staleBefore = new Date(Date.now() - ReportDigestionService.STALE_DIGESTION_MS);
+        const result = await this.reportPaymentRelationRepo.update(
+            { digestionStatus: 'DIGESTING', digestionStartedAt: LessThan(staleBefore) },
+            { digestionStatus: 'FAILED', digestionId: '' },
+        );
+        if (result.affected) {
+            this.logger.warn(`${result.affected} stale DIGESTING relation(s) older than ${staleBefore.toISOString()} were marked FAILED`);
+        }
+    }
+
+    private async digestRelation(relation: ReportPaymentRelation, platforms: Map<string, ExternalPlatform>) {
+        const payment = await this.paymentCommonService.findPaymentById(relation.paymentId, true) as PaymentFullDTO;
+        if (!payment) {
+            throw new Error(`Payment ${relation.paymentId} not found`);
+        }
+        const freshReport = await this.reportRepo.findOne({ where: { id: relation.reportId }, relations: ['query'] });
+        if (!freshReport) {
+            throw new Error(`Report ${relation.reportId} not found`);
+        }
+        const accountId = freshReport.query?.ownerAccountId;
+        if (!accountId) {
+            throw new Error(`Report ${freshReport.id} has no query ownerAccountId`);
+        }
+        const flag = payment.includeInReportDigestion;
+        if (flag && freshReport.reportType === "SELLER") {
+            const platform = await this.resolveReportPlatform(payment, platforms);
+            await this.updateExpensesForReport(freshReport.id, payment, accountId, accountId, platforms);
+            await this.updateProviderFeeExpenseForReportAccountId(freshReport.id, payment, accountId);
+            await this.digestPayment(freshReport, payment);
+            await this.updateTaxGroupReportByPaymentAndAccountId(freshReport.id, payment, accountId);
+            await this.updatePaymentItemReport(freshReport.id, payment, accountId);
+            await this.updatePlatformReport(freshReport.id, payment, platform, accountId);
+        }
+        if (flag && !payment.externalPlatformId && freshReport.reportType === "PLATFORM") {
+            await this.updateProviderFeeExpenseForPlatformReport(freshReport.id, payment);
+            await this.updateRefundRoundingExpense(freshReport, payment);
+
+        }
+        if (flag && (freshReport.reportType === "PLATFORM" || freshReport.reportType === "PLATFORM_SELLER")) {
+
+            await this.digestComissionIncomeForReport(freshReport,
+                payment,
+                freshReport.reportType === "PLATFORM_SELLER" ? accountId : undefined);
+
+        }
+
+        if (flag && freshReport.reportType === "PLATFORM_FLOW") {
+            const platform = await this.resolveReportPlatform(payment, platforms);
+            await this.updateExpensesForReport(freshReport.id, payment, accountId, null, platforms);
+            await this.updateProviderFeeExpenseForPlatformReport(freshReport.id, payment);
+            await this.updateRefundRoundingExpense(freshReport, payment);
+            await this.digestPlatformFlowReport(freshReport, payment);
+            await this.updateTaxGroupReportByPaymentAndAccountId(freshReport.id, payment, null);
+            await this.updatePaymentItemReport(freshReport.id, payment);
+            await this.updatePlatformReport(freshReport.id, payment, platform);
+
+        }
+
+        relation.digestionStatus = 'COMPLETED';
+        relation.digestionId = '';
+        relation.digestionCompletedAt = new Date();
+        await this.reportPaymentRelationRepo.save(relation);
     }
 
     // ─────────────────────────────────────────────────────────────

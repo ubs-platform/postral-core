@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Account, AccountPaymentTransaction, Payment, PaymentChannelOperation } from '@tk-postral/postral-entities';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Not, Repository } from 'typeorm';
+import { EntityManager, In, Not, Repository } from 'typeorm';
 import Big from 'big.js';
 import { PaymentItemMapper } from '../mapper/payment-item.mapper';
 import { PaymentTaxMapper } from '../mapper/payment-tax.mapper';
@@ -556,7 +556,7 @@ export class PaymentOperationManagementService {
      * Yetkilendirilmiş ve tetiklenmeye hazır olan ödeme operasyonlarını tetikler. Genellikle bir ödemenin tamamlanması için tüm operasyonların tamamlanması gerekir, bu yüzden ödeme id'sine göre çekip tetikliyoruz. Ancak bazı durumlarda operasyon bazında da tetikleme yapılabilir, bu durumda operationId'ye göre çekip tetikleyecek bir method daha ekleyebiliriz.
      * @param id 
      */
-    async createOpenPaymentOperation(paymentId: string, amount: number, currency: string): Promise<PaymentChannelOperation> {
+    async createOpenPaymentOperation(paymentId: string, amount: number, currency: string, manager?: EntityManager): Promise<PaymentChannelOperation> {
         const op = new PaymentChannelOperation();
         op.paymentId = paymentId;
         op.paymentChannelId = 'OPEN_PAYMENT';
@@ -567,7 +567,7 @@ export class PaymentOperationManagementService {
         op.providerFee = 0;
         op.feeCutInstantly = false;
         op.providerFeeDebitFrom = 'PLATFORM';
-        return await this.paymentChannelOperationRepo.save(op);
+        return await (manager ? manager.getRepository(PaymentChannelOperation) : this.paymentChannelOperationRepo).save(op);
     }
 
     async firePaymentOperationsByPaymentId(id: string) {
