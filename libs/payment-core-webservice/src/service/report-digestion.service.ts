@@ -17,9 +17,10 @@ import { ReportItem } from '@tk-postral/postral-entities/entity/report-item.enti
 import { SellerReportSetupService } from './seller-report-setup.service';
 import { REFUND_ROUNDING_ADJUSTMENT } from '@tk-postral/payment-common';
 import Big from 'big.js';
+import { runInTransaction, TransactionalService } from './base/transactional-service';
 
 @Injectable()
-export class ReportDigestionService {
+export class ReportDigestionService extends TransactionalService {
 
     private readonly logger = new Logger(ReportDigestionService.name);
     /** Bu süreden uzun DIGESTING'de kalan ilişkiler çökmüş bir digestion'dan kalmış sayılır. */
@@ -52,7 +53,9 @@ export class ReportDigestionService {
         private readonly reportPlatformRepo: Repository<ReportPlatform>,
         @InjectRepository(ExternalPlatform)
         private readonly externalPlatformRepo: Repository<ExternalPlatform>,
-    ) { }
+    ) {
+        super();
+    }
 
 
     // ─────────────────────────────────────────────────────────────
@@ -682,7 +685,7 @@ export class ReportDigestionService {
         this.checkingRelations = true;
         const digestionId = Date.now() + '_' + randomUUID();
         try {
-            await this.failStaleDigestingRelations();
+            await this.releaseStaleDigestingRelations();
             // DigestionID ile birden fazla instance varsa aynı raporu işlemesinler diye kontrol yapıyorum. 
             // DigestionId'ye sahip olan raporları işleyecek instance'ı seçiyorum, diğerlerini bekletiyorum. 
             // DigestionId'li raporları işleyecek instance'ı seçerken de zaten digestionId'si olan raporları dikkate almıyorum, 
@@ -722,12 +725,16 @@ export class ReportDigestionService {
             const platforms = new Map<string, ExternalPlatform>();
             for (const relation of relationsWaiting) {
                 try {
-                    await this.digestRelation(relation, platforms);
+                    // Her ilişki kendi transaction'ında: rapor, expense, tax group, item, platform yazmaları ve
+                    // COMPLETED işareti ya hep birlikte kalıcı olur ya da hiçbiri olmaz.
+                    await runInTransaction(this.reportRepo.manager, manager =>
+                        this.transaction(manager).digestRelation(relation, platforms));
                 } catch (err) {
                     // Tek bir ilişkideki hata tüm partiyi DIGESTING'de bırakmamalı; aksi halde bu raporlara
                     // gelen yeni ödemeler de (alreadyWorkingReports) sonsuza kadar işlenmez.
-                    // Hesaplama yarıda kalmış olabileceği için otomatik WAITING'e alınmaz: FAILED işaretlenir,
-                    // billing bu raporu atlar ve rapor yeniden oluşturma (reconstruction) ile düzeltilir.
+                    // Transaction geri alındığı için rapor tutarlıdır. Hata büyük ihtimalle kalıcı olduğundan
+                    // her dakika tekrar denenmesin diye FAILED işaretlenir; billing bu raporu atlar.
+                    // Sebep giderildikten sonra ilişkiyi WAITING'e çekmek yeniden işlenmesi için yeterlidir.
                     this.logger.error(
                         `Digestion failed for relation ${relation.id} (report ${relation.reportId}, payment ${relation.paymentId}): ${err instanceof Error ? err.stack : JSON.stringify(err)}`,
                     );
@@ -757,20 +764,21 @@ export class ReportDigestionService {
 
     /**
      * Instance digestion sırasında çökerse (restart, OOM) ilişkiler DIGESTING'de kalır ve ilgili
-     * raporları kalıcı olarak kilitler. Belirli süreyi aşanlar FAILED yapılır: içlerinden biri yarıda
-     * kalmış olabileceği için tekrar işlemek çift sayıma yol açabilir; rapor reconstruction ile düzeltilmeli.
+     * raporları kalıcı olarak kilitler. Her ilişki kendi transaction'ında işlendiği için yarıda kalan
+     * ilişkinin yazmaları geri alınmıştır; belirli süreyi aşanlar güvenle WAITING'e geri bırakılır.
      */
-    private async failStaleDigestingRelations() {
+    private async releaseStaleDigestingRelations() {
         const staleBefore = new Date(Date.now() - ReportDigestionService.STALE_DIGESTION_MS);
         const result = await this.reportPaymentRelationRepo.update(
             { digestionStatus: 'DIGESTING', digestionStartedAt: LessThan(staleBefore) },
-            { digestionStatus: 'FAILED', digestionId: '' },
+            { digestionStatus: 'WAITING', digestionId: '' },
         );
         if (result.affected) {
-            this.logger.warn(`${result.affected} stale DIGESTING relation(s) older than ${staleBefore.toISOString()} were marked FAILED`);
+            this.logger.warn(`${result.affected} stale DIGESTING relation(s) older than ${staleBefore.toISOString()} were released to WAITING`);
         }
     }
 
+    /** Yalnızca transaction'a bağlı klon üzerinden çağrılır (bkz. checkRelations). */
     private async digestRelation(relation: ReportPaymentRelation, platforms: Map<string, ExternalPlatform>) {
         const payment = await this.paymentCommonService.findPaymentById(relation.paymentId, true) as PaymentFullDTO;
         if (!payment) {

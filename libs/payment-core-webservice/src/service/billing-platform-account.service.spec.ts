@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { Report, ReportQuery } from '@tk-postral/postral-entities';
+import { Report, ReportPaymentRelation, ReportQuery } from '@tk-postral/postral-entities';
 import { AdminSettingsDto } from '@tk-postral/payment-common';
 import { BillingService } from './billing.service';
 import { AdminSettingsService } from './admin-settings.service';
@@ -21,6 +21,7 @@ describe('Platform billing account', () => {
             BillingService,
             { provide: getRepositoryToken(Report), useValue: { createQueryBuilder: () => reports } },
             { provide: getRepositoryToken(ReportQuery), useValue: { createQueryBuilder: () => builder } },
+            { provide: getRepositoryToken(ReportPaymentRelation), useValue: {} },
             { provide: AdminSettingsService, useValue: {} },
             { provide: PaymentService, useValue: {} },
         ] }).compile();
@@ -39,6 +40,7 @@ describe('Platform billing account', () => {
             BillingService,
             { provide: getRepositoryToken(Report), useValue: {} },
             { provide: getRepositoryToken(ReportQuery), useValue: { createQueryBuilder: () => builder } },
+            { provide: getRepositoryToken(ReportPaymentRelation), useValue: {} },
             { provide: AdminSettingsService, useValue: {} },
             { provide: PaymentService, useValue: {} },
         ] }).compile();

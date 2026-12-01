@@ -10,6 +10,7 @@ import {
 import { ArrayToObjectUtil, TaxCalculationUtil } from '@tk-postral/common-utils';
 import { SellerPaymentOrder } from '@tk-postral/postral-entities';
 import { exec } from 'child_process';
+import { TransactionalService } from './base/transactional-service';
 
 type SnapshotIds = Pick<
     SellerPaymentOrderDTO,
@@ -31,11 +32,13 @@ function copySnapshotIds(source: SnapshotIds, target: SnapshotIds, keepExisting 
 }
 
 @Injectable()
-export class SellerPaymentOrderService {
+export class SellerPaymentOrderService extends TransactionalService {
     constructor(
         @InjectRepository(SellerPaymentOrder)
         private transactionRepository: Repository<SellerPaymentOrder>,
-    ) { }
+    ) {
+        super();
+    }
 
     toDto(entity: SellerPaymentOrder): SellerPaymentOrderDTO {
         const dto = new SellerPaymentOrderDTO();

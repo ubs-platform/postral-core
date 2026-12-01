@@ -39,9 +39,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { exec } from 'child_process';
 import { InvoiceAccountMapper } from '../mapper/invoice-account.mapper';
 import { InvoiceAddressMapper } from '../mapper/invoice-address.mapper';
+import { TransactionalService } from './base/transactional-service';
 
 @Injectable()
-export class PaymentService {
+export class PaymentService extends TransactionalService {
     paymentStream = new Subject<PaymentDTO>();
 
     // Default olarak 15 dakikadır uzun süredir bekleyen ödemeler FAILED olarak işaretlenir. BU süre env ile değiştirilebilir. (ms cinsinden)
@@ -69,7 +70,9 @@ export class PaymentService {
         private invoiceAccountMapper: InvoiceAccountMapper,
         private invoiceAddressMapper: InvoiceAddressMapper
 
-    ) { }
+    ) {
+        super();
+    }
 
     async onModuleInit() {
 
@@ -682,7 +685,7 @@ export class PaymentService {
         itemId: string;
         itemName: string;
         taxRate: number;
-    }, manager?: EntityManager): Promise<Payment> {
+    }): Promise<Payment> {
         const { customerAccountId, sellerAccountId, totalAmount, currency, itemId, itemName, taxRate } = params;
 
         const taxDto = TaxCalculationUtil.generateTaxDto(taxRate.toString(), totalAmount, taxRate, null);
@@ -729,12 +732,12 @@ export class PaymentService {
 
         // generateSellerPaymentOrders kayıtlı entity'yi kullanır; snapshot ID'leri mapper'larda
         // relation nesnelerinden okunur (TypeORM save sonrası FK property'lerini doldurmaz).
-        // manager verilirse (billing transaction'ı) tüm kayıtlar aynı transaction içinde yapılır;
-        // böylece rapor işaretleme başarısız olursa yarım fatura kalmaz.
-        const saved = await (manager ? manager.getRepository(Payment) : this.paymentrepo).save(payment);
+        // Billing bu metodu `paymentService.transaction(manager)` üzerinden çağırır; bağlı klonda
+        // repository'ler ve bağlı servisler aynı transaction'da çalışır.
+        const saved = await this.paymentrepo.save(payment);
         // await this.generateAccountPaymentTransactions(saved.id);
-        await this.paymentOperationManagementService.createOpenPaymentOperation(saved.id, totalAmount, currency, manager);
-        await this.generateSellerPaymentOrders(saved, manager);
+        await this.paymentOperationManagementService.createOpenPaymentOperation(saved.id, totalAmount, currency);
+        await this.generateSellerPaymentOrders(saved);
         // await this.accountPaymentTransactionService.fromPayment(this.paymentMapper.toFullDto(saved));
         return saved;
     }
