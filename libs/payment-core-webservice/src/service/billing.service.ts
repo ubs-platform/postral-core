@@ -2,9 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
-import { Report, ReportPaymentRelation, ReportQuery } from '@tk-postral/postral-entities';
+import { Report, ReportExpense, ReportPaymentRelation, ReportQuery } from '@tk-postral/postral-entities';
 import { AdminSettingsService } from './admin-settings.service';
-import { AdminSettingsDto } from '@tk-postral/payment-common';
+import { AdminSettingsDto, PLATFORM_COMISSION_TOTAL } from '@tk-postral/payment-common';
 import { AmountCalculationUtil } from '@tk-postral/common-utils';
 import { PaymentService } from './payment.service';
 import { runInTransaction, TransactionalService } from './base/transactional-service';
@@ -12,7 +12,10 @@ import { runInTransaction, TransactionalService } from './base/transactional-ser
 type BillingConfig = {
     label: string;
     reportType: 'SELLER' | 'PLATFORM_SELLER';
-    amountOf: (report: Report) => number;
+    /** platformCommission yalnızca includePlatformCommission true ise doludur, aksi halde 0. */
+    amountOf: (report: Report, platformCommission: number) => number;
+    /** Raporun PLATFORM_COMISSION_TOTAL expense'i yüklenip amountOf'a verilir. */
+    includePlatformCommission?: boolean;
     customerAccountId: string;
     sellerAccountId: string;
     itemId: string;
@@ -31,6 +34,8 @@ export class BillingService extends TransactionalService {
         private readonly queryRepo: Repository<ReportQuery>,
         @InjectRepository(ReportPaymentRelation)
         private readonly relationRepo: Repository<ReportPaymentRelation>,
+        @InjectRepository(ReportExpense)
+        private readonly expenseRepo: Repository<ReportExpense>,
         private readonly adminSettingsService: AdminSettingsService,
         private readonly paymentService: PaymentService
     ) {
@@ -143,13 +148,19 @@ export class BillingService extends TransactionalService {
 
     // ─────────────────────────────────────────────────────────────
     // Hakediş faturası: Platform → Satıcıya öder
-    // Günlük SELLER raporlarındaki netRevenueWithoutExpenseTaxed toplanır
+    // Günlük SELLER raporlarındaki netRevenueWithoutExpenseTaxed toplanır ve platform komisyonu
+    // (PLATFORM_COMISSION_TOTAL) geri eklenir: komisyon satıcıya ayrı bir komisyon faturasıyla
+    // kesildiği için hakedişten de düşülürse iki kez alınmış olur.
+    // Ödeme kanalı ücretleri ve external platform komisyonları (ör. Trendyol) düşülmeye devam eder;
+    // bunlar komisyon faturasının kapsamında değildir.
     // ─────────────────────────────────────────────────────────────
     private createEarningsBillingForSeller(sellerAccountId: string, currency: string, settings: AdminSettingsDto) {
         return this.createBillingForSeller(sellerAccountId, currency, {
             label: 'Earnings',
             reportType: 'SELLER',
-            amountOf: (r) => r.netRevenueWithoutExpenseTaxed || 0,
+            amountOf: (r, platformCommission) =>
+                AmountCalculationUtil.addNumberValues(r.netRevenueWithoutExpenseTaxed || 0, platformCommission),
+            includePlatformCommission: true,
             // Hakediş: platform ödüyor, satıcı alıyor
             customerAccountId: settings.billingAccountId!,
             sellerAccountId: sellerAccountId,
@@ -177,8 +188,11 @@ export class BillingService extends TransactionalService {
         const reports = await this.findBillableReports(cfg.label, cfg.reportType, ownerAccountId, currency);
         if (reports.length === 0) return;
 
+        const commissionByReport = cfg.includePlatformCommission
+            ? await this.findPlatformCommissionByReport(reports, ownerAccountId)
+            : new Map<string, number>();
         const total = reports.reduce(
-            (sum, r) => AmountCalculationUtil.addNumberValues(sum, cfg.amountOf(r)),
+            (sum, r) => AmountCalculationUtil.addNumberValues(sum, cfg.amountOf(r, commissionByReport.get(r.id) ?? 0)),
             0,
         );
         if (total <= 0) {
@@ -263,6 +277,23 @@ export class BillingService extends TransactionalService {
             .andWhere('r.paymentCount > 0')
             .andWhere('r.periodLabel < :todayLabel', { todayLabel })
             .getMany();
+    }
+
+    /** Raporların satıcı hesabına yazılmış platform komisyonu toplamları (reportId → tutar). */
+    private async findPlatformCommissionByReport(reports: Report[], ownerAccountId: string): Promise<Map<string, number>> {
+        const expenses = await this.expenseRepo.find({
+            where: {
+                reportId: In(reports.map(r => r.id)),
+                accountId: ownerAccountId,
+                expenseKey: PLATFORM_COMISSION_TOTAL,
+            },
+        });
+        const byReport = new Map<string, number>();
+        for (const expense of expenses) {
+            byReport.set(expense.reportId,
+                AmountCalculationUtil.addNumberValues(byReport.get(expense.reportId) ?? 0, expense.expenseAmount || 0));
+        }
+        return byReport;
     }
 
     private async getDistinctUnbilledCurrencies(ownerAccountId: string): Promise<string[]> {
