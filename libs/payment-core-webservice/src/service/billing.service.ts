@@ -26,6 +26,8 @@ type BillingConfig = {
 @Injectable()
 export class BillingService extends TransactionalService {
     private readonly logger = new Logger(BillingService.name);
+    /** Faturalanmadan bekletilen son gün sayısı (bugün dahil). Bkz. billingCutoffLabel. */
+    private static readonly BILLING_HOLD_BACK_DAYS = 2;
 
     constructor(
         @InjectRepository(Report)
@@ -261,9 +263,8 @@ export class BillingService extends TransactionalService {
         ownerAccountId: string,
         currency: string,
     ): Promise<Report[]> {
-        // Bugünün tarihi dışarıda bırakılıyor: gün henüz tamamlanmamış olabilir,
-        // gece yarısına yakın satışlar digestion kuyruğunda bekliyor olabilir.
-        const todayLabel = this.todayPeriodLabel();
+        // Son BILLING_HOLD_BACK_DAYS gün (bugün dahil) faturalanmaz; bkz. billingCutoffLabel.
+        const cutoffLabel = this.billingCutoffLabel();
         return await this.reportRepo
             .createQueryBuilder('r')
             .setLock('pessimistic_write')
@@ -275,7 +276,7 @@ export class BillingService extends TransactionalService {
             .andWhere('r.billedAt IS NULL')
             .andWhere('r.archived = false')
             .andWhere('r.paymentCount > 0')
-            .andWhere('r.periodLabel < :todayLabel', { todayLabel })
+            .andWhere('r.periodLabel < :cutoffLabel', { cutoffLabel })
             .getMany();
     }
 
@@ -297,7 +298,7 @@ export class BillingService extends TransactionalService {
     }
 
     private async getDistinctUnbilledCurrencies(ownerAccountId: string): Promise<string[]> {
-        const todayLabel = this.todayPeriodLabel();
+        const cutoffLabel = this.billingCutoffLabel();
         const rows = await this.reportRepo
             .createQueryBuilder('r')
             .select('DISTINCT r.currency', 'currency')
@@ -308,17 +309,26 @@ export class BillingService extends TransactionalService {
             .andWhere('r.billedAt IS NULL')
             .andWhere('r.archived = false')
             .andWhere('r.paymentCount > 0')
-            .andWhere('r.periodLabel < :todayLabel', { todayLabel })
+            .andWhere('r.periodLabel < :cutoffLabel', { cutoffLabel })
             .getRawMany<{ currency: string }>();
         return rows.map(r => r.currency);
     }
 
     /** DAILY periodLabel formatı: "YYYY-MM-DD" */
-    private todayPeriodLabel(): string {
-        const now = new Date();
-        const y = now.getFullYear();
-        const m = String(now.getMonth() + 1).padStart(2, '0');
-        const d = String(now.getDate()).padStart(2, '0');
+    /**
+     * Bu etiketten küçük (daha eski) DAILY raporlar faturalanabilir.
+     *
+     * Rapor günü ödemenin createdAt'ine göre belirlenir; gece yarısına yakın oluşturulup sonradan
+     * tamamlanan bir ödeme önceki günün raporuna eklenir. Rapor o arada faturalanmışsa bu tutar
+     * hiç faturalanmaz. Bu yüzden son BILLING_HOLD_BACK_DAYS gün (bugün dahil) bekletilir ve bir
+     * sonraki fatura gününe kalır; hiçbir gün atlanmaz, yalnızca kayar.
+     * Örn. 2 gün: 10'unda çalışan billing 8'i dahil öncesini faturalar, 9 ve 10 sonraki tura kalır.
+     */
+    private billingCutoffLabel(now = new Date()): string {
+        const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (BillingService.BILLING_HOLD_BACK_DAYS - 1));
+        const y = cutoff.getFullYear();
+        const m = String(cutoff.getMonth() + 1).padStart(2, '0');
+        const d = String(cutoff.getDate()).padStart(2, '0');
         return `${y}-${m}-${d}`;
     }
 
