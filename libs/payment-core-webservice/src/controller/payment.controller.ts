@@ -29,6 +29,7 @@ import { exec } from 'child_process';
 import { CurrentUser, JwtAuthGuard } from '@ubs-platform/users-microservice-helper';
 import { UserAuthBackendDTO } from '@ubs-platform/users-common';
 import { ExternalPlatformPaymentService } from '../service/external-platform-payment.service';
+import { AgreementRenderService } from '../service/agreement-render.service';
 import { FastifyReply, FastifyRequest } from 'fastify';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,6 +41,7 @@ export class PaymentController {
         private as: AccountService,
         private paymentChannelConfigService: PaymentChannelConfigService,
         private externalPlatformPayments: ExternalPlatformPaymentService,
+        private agreementRender: AgreementRenderService,
     ) { }
 
     @Post()
@@ -135,6 +137,20 @@ export class PaymentController {
     @Get('/:id/full')
     public async fetchPaymentFull(@Param() { id }: { id: string }) {
         return (await this.ps.findPaymentById(id, true)) as PaymentFullDTO;
+    }
+
+    /** Alıcının ödeme öncesinde onayladığı metinlerin kopyaları (alıcı, satıcı veya admin). */
+    @Get('/:id/agreements')
+    @UseGuards(JwtAuthGuard)
+    public async fetchAgreements(
+        @Param() { id }: { id: string },
+        @CurrentUser() user: UserAuthBackendDTO,
+    ) {
+        const payment = await this.ps.findPaymentById(id, true);
+        if (!payment) {
+            throw new NotFoundException(`Payment with id ${id} not found`);
+        }
+        return this.agreementRender.findForPayment(payment, user);
     }
 
     @Get('/:id/item')

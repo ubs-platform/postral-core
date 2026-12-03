@@ -79,6 +79,7 @@ describe('payment notes', () => {
             {} as any,
             snapshotMapper as unknown as InvoiceAccountMapper,
             snapshotMapper as unknown as InvoiceAddressMapper,
+            { prepareAcceptedAgreements: jest.fn().mockResolvedValue([]) } as any,
         );
         jest.spyOn(service, 'applyItemSellerSnapshots').mockResolvedValue(undefined);
         jest.spyOn(service, 'applyAccountSnapshot').mockResolvedValue(undefined);

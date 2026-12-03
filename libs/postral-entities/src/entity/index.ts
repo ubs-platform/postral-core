@@ -34,11 +34,15 @@ import { SnapshotBankAccount } from './snapshot-bank-account.entity';
 import { ReportItem } from './report-item.entity';
 import { ReportPlatform } from './report-platform.entity';
 import { PlatformSetup } from './platform-setup.entity';
+import { AgreementTemplate } from './agreement-template.entity';
+import { PaymentAgreement } from './payment-agreement.entity';
 
 export { PaymentChannelConfig };
 
 export const PaymentsEntities = [
     PlatformSetup,
+    AgreementTemplate,
+    PaymentAgreement,
     PostralPaymentItem,
     Payment,
     PostralPaymentTax,
@@ -81,6 +85,8 @@ export const PaymentsEntities = [
 
 export {
     PlatformSetup,
+    AgreementTemplate,
+    PaymentAgreement,
     PostralPaymentItem,
     Payment,
     PostralPaymentTax,

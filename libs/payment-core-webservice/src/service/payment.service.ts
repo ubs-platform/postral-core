@@ -40,6 +40,7 @@ import { exec } from 'child_process';
 import { InvoiceAccountMapper } from '../mapper/invoice-account.mapper';
 import { InvoiceAddressMapper } from '../mapper/invoice-address.mapper';
 import { TransactionalService } from './base/transactional-service';
+import { AgreementRenderService } from './agreement-render.service';
 
 @Injectable()
 export class PaymentService extends TransactionalService {
@@ -68,8 +69,8 @@ export class PaymentService extends TransactionalService {
         private webhookDispatchService: WebhookDispatchService,
         private addressService: AddressService,
         private invoiceAccountMapper: InvoiceAccountMapper,
-        private invoiceAddressMapper: InvoiceAddressMapper
-
+        private invoiceAddressMapper: InvoiceAddressMapper,
+        private agreementRender: AgreementRenderService,
     ) {
         super();
     }
@@ -266,8 +267,17 @@ export class PaymentService extends TransactionalService {
     }
 
     async init(pdto: PaymentInitDTO): Promise<PaymentDTO> {
+        // Satışa uyan yayımlanmış metinler onaylanmadıysa veya değiştiyse ödeme oluşturulmaz.
+        const acceptedAgreements = await this.agreementRender.prepareAcceptedAgreements(pdto);
         const p = await this.generateEntityFromInitDto(pdto);
-        const paymentSaved = await this.paymentrepo.save(p);
+        const paymentSaved = acceptedAgreements.length
+            ? await this.paymentrepo.manager.transaction(async (manager) => {
+                const saved = await manager.save(p);
+                await manager.save(acceptedAgreements.map((agreement) =>
+                    Object.assign(agreement, { paymentId: saved.id })));
+                return saved;
+            })
+            : await this.paymentrepo.save(p);
         const paymentDtoFinal = this.paymentMapper.toDto(paymentSaved);
         try {
             await this.eventSenderService.onPaymentInitialized(paymentDtoFinal);

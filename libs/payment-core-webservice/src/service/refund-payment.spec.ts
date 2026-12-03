@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { Payment, PostralPaymentItem, RefundRequest } from '@tk-postral/postral-entities';
 import { PaymentFullDTO, RefundChannelPlan, RefundRequestDTO } from '@tk-postral/payment-common';
 import { PaymentService } from './payment.service';
+import { AgreementRenderService } from './agreement-render.service';
 import { PaymentMapper } from '../mapper/payment.mapper';
 import { PaymentItemMapper } from '../mapper/payment-item.mapper';
 import { PaymentTaxMapper } from '../mapper/payment-tax.mapper';
@@ -93,6 +94,7 @@ describe('Refund payment persistence', () => {
                 { provide: AddressService, useValue: {} },
                 { provide: InvoiceAccountMapper, useValue: {} },
                 { provide: InvoiceAddressMapper, useValue: {} },
+                { provide: AgreementRenderService, useValue: { prepareAcceptedAgreements: jest.fn().mockResolvedValue([]) } },
             ],
         }).compile();
         service = module.get(PaymentService);
