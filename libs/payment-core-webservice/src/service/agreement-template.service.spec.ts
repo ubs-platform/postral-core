@@ -7,6 +7,7 @@ import {
 import { AgreementTemplateMapper } from '../mapper/agreement-template.mapper';
 import {
     AgreementTemplateService,
+    MAX_SELLER_OPEN_AGREEMENT_TEMPLATES,
     agreementTemplateSpecificity,
     normalizeAgreementTemplateInput,
 } from './agreement-template.service';
@@ -42,6 +43,7 @@ describe('AgreementTemplateService', () => {
         create: jest.Mock;
         save: jest.Mock;
         remove: jest.Mock;
+        count: jest.Mock;
     };
     let service: AgreementTemplateService;
 
@@ -60,6 +62,7 @@ describe('AgreementTemplateService', () => {
             create: jest.fn((value: Partial<AgreementTemplate>) => template({ id: 'new', ...value })),
             save: jest.fn(async (row: AgreementTemplate) => row),
             remove: jest.fn(),
+            count: jest.fn(async () => 0),
         };
         service = new AgreementTemplateService(repo as never, new AgreementTemplateMapper());
     });
@@ -157,5 +160,67 @@ describe('AgreementTemplateService', () => {
             ...template(), content: 'yeni', status: 'PUBLISHED', version: 99,
         });
         expect(updated).toMatchObject({ status: 'DRAFT', version: null, content: 'yeni' });
+    });
+
+    describe('seller texts', () => {
+        it('forces the seller account and limits open templates', async () => {
+            const created = await service.createSellerDraft('seller', {
+                ...template(), sellerAccountId: 'someone-else', status: 'PUBLISHED',
+            });
+            expect(created).toMatchObject({ sellerAccountId: 'seller', status: 'DRAFT' });
+
+            repo.count.mockResolvedValueOnce(MAX_SELLER_OPEN_AGREEMENT_TEMPLATES);
+            await expect(service.createSellerDraft('seller', template())).rejects.toThrow(BadRequestException);
+        });
+
+        it("treats another seller's or a platform template as missing", async () => {
+            rows = [template({ sellerAccountId: 'other' })];
+            await expect(service.getForSeller('seller', 'draft')).rejects.toThrow(NotFoundException);
+            await expect(service.updateSellerDraft('seller', 'draft', template())).rejects.toThrow(NotFoundException);
+            await expect(service.submitForReview('seller', 'draft')).rejects.toThrow(NotFoundException);
+            rows = [template({ status: 'PUBLISHED', version: 1 })];
+            await expect(service.archiveForSeller('seller', 'draft')).rejects.toThrow(NotFoundException);
+        });
+
+        it('submits for review, locks the draft and lets the seller withdraw it', async () => {
+            const draft = template({ sellerAccountId: 'seller', reviewNote: 'eski not' });
+            rows = [draft];
+
+            await expect(service.submitForReview('seller', 'draft'))
+                .resolves.toMatchObject({ status: 'IN_REVIEW', reviewNote: null });
+            expect(draft.submittedAt).toBeInstanceOf(Date);
+            await expect(service.updateSellerDraft('seller', 'draft', template())).rejects.toThrow('İncelemedeki');
+            await expect(service.removeSellerDraft('seller', 'draft')).rejects.toThrow(ConflictException);
+
+            await expect(service.withdrawReview('seller', 'draft'))
+                .resolves.toMatchObject({ status: 'DRAFT', submittedAt: null });
+        });
+
+        it('rejects unknown placeholders at submission', async () => {
+            rows = [template({ sellerAccountId: 'seller', content: '{{kitapAdi}}' })];
+            await expect(service.submitForReview('seller', 'draft')).rejects.toThrow('{{kitapAdi}}');
+        });
+
+        it('lets an admin send it back with a note or publish it', async () => {
+            const draft = template({ sellerAccountId: 'seller', status: 'IN_REVIEW', submittedAt: new Date() });
+            rows = [draft];
+            await expect(service.reject('draft', '  Satıcı adresi eksik  '))
+                .resolves.toMatchObject({ status: 'DRAFT', reviewNote: 'Satıcı adresi eksik', submittedAt: null });
+            await expect(service.reject('draft')).rejects.toThrow(ConflictException);
+
+            draft.status = 'IN_REVIEW';
+            await expect(service.publish('draft'))
+                .resolves.toMatchObject({ status: 'PUBLISHED', version: 1, reviewNote: null });
+        });
+
+        it('copies own templates or published platform texts into seller drafts', async () => {
+            rows = [template({ id: 'platform', status: 'PUBLISHED', version: 2 })];
+            await expect(service.copyForSeller('seller', 'platform'))
+                .resolves.toMatchObject({ sellerAccountId: 'seller', status: 'DRAFT', content: 'Ürün: {{urunAdi}}' });
+
+            rows = [template({ id: 'platform-draft' }), template({ id: 'other', sellerAccountId: 'other' })];
+            await expect(service.copyForSeller('seller', 'platform-draft')).rejects.toThrow(NotFoundException);
+            await expect(service.copyForSeller('seller', 'other')).rejects.toThrow(NotFoundException);
+        });
     });
 });

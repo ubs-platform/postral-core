@@ -1,9 +1,10 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
-import { AgreementTemplate, PaymentAgreement } from '@tk-postral/postral-entities';
+import { ConflictException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { AgreementPresentation, AgreementTemplate, PaymentAgreement } from '@tk-postral/postral-entities';
 import { PaymentInitDTO } from '@tk-postral/payment-common';
 import {
     AgreementRenderService,
     agreementContentHash,
+    agreementSaleHash,
     formatAgreementAddress,
 } from './agreement-render.service';
 
@@ -30,6 +31,8 @@ describe('AgreementRenderService', () => {
     let calcItems: Record<string, unknown>[];
     let saved: PaymentAgreement[];
     let ownedAccountIds: string[];
+    let presentations: Map<string, AgreementPresentation>;
+    let clock: Date;
     let service: AgreementRenderService;
     const cryption = {
         encryptWithConfig: jest.fn((text: string) => `enc:${text}`),
@@ -45,6 +48,8 @@ describe('AgreementRenderService', () => {
         published = [template({})];
         ownedAccountIds = [];
         saved = [];
+        presentations = new Map();
+        clock = new Date('2026-12-03T22:30:00Z');
         accounts = {
             buyer: { id: 'buyer', name: 'Ayşe <b>Yılmaz</b>', defaultAddressId: 'buyer-address', emailAddress: 'a@x.com' },
             seller: { id: 'seller', name: 'Yayınevi A.Ş.', type: 'COMMERCIAL', legalIdentity: '1234567890', defaultAddressId: 'seller-address' },
@@ -64,6 +69,7 @@ describe('AgreementRenderService', () => {
                 find: jest.fn(async ({ where }: { where: { paymentId: string } }) =>
                     saved.filter((row) => row.paymentId === where.paymentId)),
             } as never,
+            presentationRepository,
             {
                 calculateTotalAmount: jest.fn(async () => ({ items: calcItems, totalAmount: 0, totalTaxAmount: 0, taxes: [] })),
             } as never,
@@ -76,8 +82,35 @@ describe('AgreementRenderService', () => {
             authUtil as never,
             cryption as never,
         );
-        service.now = () => new Date('2026-12-03T22:30:00Z');
+        service.now = () => clock;
     });
+
+    /** `update(criteria, patch)`: `id` dışındaki ölçütler `IsNull()` olarak kullanılır. */
+    function updateWhereNull(criteria: Record<string, unknown>, patch: Partial<AgreementPresentation>) {
+        const row = presentations.get(criteria['id'] as string);
+        const matches = row && Object.keys(criteria).filter((key) => key !== 'id')
+            .every((key) => (row as unknown as Record<string, unknown>)[key] == null);
+        if (matches) {
+            Object.assign(row, patch);
+        }
+        return { affected: matches ? 1 : 0 };
+    }
+
+    const presentationRepository = {
+        save: jest.fn(async (row: AgreementPresentation) => {
+            const stored = Object.assign(row, { id: `presentation-${presentations.size + 1}` });
+            presentations.set(stored.id, stored);
+            return stored;
+        }),
+        findOne: jest.fn(async ({ where }: { where: { id: string } }) => presentations.get(where.id) ?? null),
+        find: jest.fn(async () => [...presentations.values()]),
+        update: jest.fn(async (criteria: Record<string, unknown>, patch: Partial<AgreementPresentation>) =>
+            updateWhereNull(criteria, patch)),
+    } as never;
+    const manager = { update: jest.fn(async (_entity: unknown, criteria: Record<string, unknown>, patch: Partial<AgreementPresentation>) =>
+        updateWhereNull(criteria, patch)) } as never;
+    const buyerUser = { id: 'buyer-user', roles: [] } as never;
+    const client = { ipAddress: '203.0.113.7', userAgent: 'Firefox' };
 
     const input = {
         items: [{ entityGroup: 'LOTUS_QB', entityName: 'QUESTION_BOOK', entityId: 'book', variation: '3months', quantity: 1 }],
@@ -132,53 +165,127 @@ describe('AgreementRenderService', () => {
         ]);
     });
 
-    it('checks account ownership before rendering for a user', async () => {
+    it('checks account ownership before presenting to a user', async () => {
         authUtil.checkUserEntityOwnership.mockRejectedValueOnce(new UnauthorizedException('no'));
-        await expect(service.renderForUser({ ...input, ...input.context } as never, { id: 'u' } as never))
+        await expect(service.present({ ...input, ...input.context } as never, { id: 'u' } as never))
             .rejects.toThrow(UnauthorizedException);
         expect(authUtil.checkUserEntityOwnership).toHaveBeenCalledWith(
             'GETID', { id: 'u' }, { id: 'buyer' }, undefined, 'ACCOUNT', 'account');
+        expect(presentations.size).toBe(0);
+    });
+
+    it('records who was shown which texts, when and from where', async () => {
+        const result = await service.present({ ...input, ...input.context } as never, buyerUser, client);
+
+        const stored = presentations.get(result.id)!;
+        expect(result.documents).toHaveLength(1);
+        expect(stored).toMatchObject({
+            userId: 'buyer-user', customerAccountId: 'buyer', presentedIp: 'enc:203.0.113.7', presentedUserAgent: 'Firefox',
+            saleHash: agreementSaleHash({ ...input, saleMode: 'DEFAULT' }),
+        });
+        expect(stored.acceptedAt).toBeFalsy();
+        expect(JSON.parse(stored.documents)).toEqual([
+            { templateId: 'global-ds', contentHash: result.documents[0].contentHash },
+        ]);
+        expect(result.expiresAt.getTime() - clock.getTime()).toBe(30 * 60 * 1000);
+    });
+
+    it('lets only the presented user accept, once and before expiry', async () => {
+        const { id } = await service.present({ ...input, ...input.context } as never, buyerUser, client);
+
+        await expect(service.accept(id, { id: 'other', roles: [] } as never)).rejects.toThrow(NotFoundException);
+        const first = await service.accept(id, buyerUser, { ipAddress: '198.51.100.1', userAgent: 'Chrome' });
+        expect(presentations.get(id)).toMatchObject({ acceptedIp: 'enc:198.51.100.1', acceptedUserAgent: 'Chrome' });
+
+        clock = new Date(clock.getTime() + 60_000);
+        await expect(service.accept(id, buyerUser)).resolves.toEqual(first);
+
+        const late = await service.present({ ...input, ...input.context } as never, buyerUser);
+        clock = new Date(clock.getTime() + 31 * 60 * 1000);
+        await expect(service.accept(late.id, buyerUser)).rejects.toThrow('süresi doldu');
     });
 
     describe('prepareAcceptedAgreements', () => {
-        const init = (agreements?: { templateId: string; contentHash: string }[]) => new PaymentInitDTO({
+        const init = (agreementPresentationId?: string, overrides: Partial<PaymentInitDTO> = {}) => new PaymentInitDTO({
             type: 'PURCHASE', currency: 'TRY', saleMode: 'DEFAULT', items: input.items,
-            customerAccountId: 'buyer', agreements, agreementContext: input.context,
+            customerAccountId: 'buyer', agreementPresentationId, ...overrides,
+        });
+        const presentAndAccept = async () => {
+            const presentation = await service.present({ ...input, ...input.context } as never, buyerUser, client);
+            await service.accept(presentation.id, buyerUser, client);
+            return presentation;
+        };
+
+        it('requires an accepted presentation of the same user', async () => {
+            await expect(service.prepareAcceptedAgreements(init(), buyerUser)).rejects.toThrow(ConflictException);
+
+            const shown = await service.present({ ...input, ...input.context } as never, buyerUser, client);
+            await expect(service.prepareAcceptedAgreements(init(shown.id), buyerUser)).rejects.toThrow('onaylanmadan');
+
+            await service.accept(shown.id, buyerUser, client);
+            await expect(service.prepareAcceptedAgreements(init(shown.id), { id: 'other', roles: [] } as never))
+                .rejects.toThrow('onaylanmadan');
+            await expect(service.prepareAcceptedAgreements(init(shown.id), null)).rejects.toThrow('onaylanmadan');
         });
 
-        it('requires every rendered document to be accepted unchanged', async () => {
-            const [document] = await service.render(input);
-            await expect(service.prepareAcceptedAgreements(init())).rejects.toThrow(ConflictException);
-            await expect(service.prepareAcceptedAgreements(init([{ templateId: 'global-ds', contentHash: 'stale' }])))
-                .rejects.toThrow('değişti');
+        it('snapshots the accepted texts with the presentation and its context', async () => {
+            const presentation = await presentAndAccept();
 
-            const [snapshot] = await service.prepareAcceptedAgreements(init([
-                { templateId: 'global-ds', contentHash: document.contentHash },
-            ]));
+            const [snapshot] = await service.prepareAcceptedAgreements(init(presentation.id), buyerUser);
+
             expect(snapshot).toMatchObject({
                 templateId: 'global-ds', templateVersion: 1, sellerAccountId: 'seller',
-                contentHash: document.contentHash, content: `enc:${document.content}`,
+                contentHash: presentation.documents[0].contentHash, content: `enc:${presentation.documents[0].content}`,
+                presentationId: presentation.id, userId: 'buyer-user', acceptedAt: clock,
             });
+            // Bağlam istemciden değil, gösterim kaydından gelir.
+            expect(presentation.documents[0].content).toContain('3 aylık');
+        });
+
+        it('rejects a different sale, a changed text, an expired or a used presentation', async () => {
+            const presentation = await presentAndAccept();
+
+            await expect(service.prepareAcceptedAgreements(init(presentation.id, {
+                items: [{ ...input.items[0], variation: '6months' }],
+            }), buyerUser)).rejects.toThrow('değişti');
+
+            calcItems[0].totalAmount = 150;
+            await expect(service.prepareAcceptedAgreements(init(presentation.id), buyerUser)).rejects.toThrow('değişti');
+            calcItems[0].totalAmount = 120;
+
+            await service.consumePresentation(manager, presentation.id, 'payment-1');
+            await expect(service.prepareAcceptedAgreements(init(presentation.id), buyerUser)).rejects.toThrow('başka bir ödemede');
+            await expect(service.consumePresentation(manager, presentation.id, 'payment-2')).rejects.toThrow(ConflictException);
+            expect(presentations.get(presentation.id)).toMatchObject({ paymentId: 'payment-1' });
+
+            const later = await presentAndAccept();
+            clock = new Date(clock.getTime() + 31 * 60 * 1000);
+            await expect(service.prepareAcceptedAgreements(init(later.id), buyerUser)).rejects.toThrow('süresi doldu');
         });
 
         it('skips refunds and sales without matching templates', async () => {
-            await expect(service.prepareAcceptedAgreements(new PaymentInitDTO({ ...init(), type: 'REFUND' })))
+            await expect(service.prepareAcceptedAgreements(new PaymentInitDTO({ ...init(), type: 'REFUND' }), buyerUser))
                 .resolves.toEqual([]);
             published = [];
-            await expect(service.prepareAcceptedAgreements(init())).resolves.toEqual([]);
+            await expect(service.prepareAcceptedAgreements(init(), buyerUser)).resolves.toEqual([]);
         });
     });
 
-    it('returns decrypted snapshots only to related users or admins', async () => {
-        saved = [Object.assign(new PaymentAgreement(), { id: 's', paymentId: 'p', content: 'enc:metin', key: 'DISTANCE_SALES' })];
+    it('returns decrypted snapshots only to related users, with acceptance details for admins', async () => {
+        presentations.set('pr', Object.assign(new AgreementPresentation(), {
+            id: 'pr', userId: 'buyer-user', presentedAt: clock, acceptedAt: clock, acceptedIp: 'enc:203.0.113.7', acceptedUserAgent: 'Firefox',
+        }));
+        saved = [Object.assign(new PaymentAgreement(), {
+            id: 's', paymentId: 'p', content: 'enc:metin', key: 'DISTANCE_SALES', presentationId: 'pr',
+        })];
         const payment = { id: 'p', customerAccountId: 'buyer', items: [{ sellerAccountId: 'seller' }] };
 
         await expect(service.findForPayment(payment, { id: 'stranger', roles: [] } as never)).rejects.toThrow(UnauthorizedException);
         ownedAccountIds = ['seller'];
         await expect(service.findForPayment(payment, { id: 'seller-user', roles: [] } as never))
-            .resolves.toMatchObject([{ id: 's', content: 'metin' }]);
+            .resolves.toMatchObject([{ id: 's', content: 'metin', audit: null }]);
         ownedAccountIds = [];
-        await expect(service.findForPayment(payment, { id: 'admin', roles: ['ADMIN'] } as never))
-            .resolves.toHaveLength(1);
+        await expect(service.findForPayment(payment, { id: 'admin', roles: ['POSTRAL-ADMIN'] } as never))
+            .resolves.toMatchObject([{ audit: { userId: 'buyer-user', ipAddress: '203.0.113.7', userAgent: 'Firefox' } }]);
     });
 });

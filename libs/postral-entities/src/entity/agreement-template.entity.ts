@@ -7,7 +7,7 @@ import {
     UpdateDateColumn,
 } from 'typeorm';
 
-export type AgreementTemplateStatusType = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+export type AgreementTemplateStatusType = 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED' | 'ARCHIVED';
 
 /**
  * Satış öncesi yasal metin şablonunun bir sürümü. Kapsam; key + locale +
@@ -49,6 +49,14 @@ export class AgreementTemplate {
 
     @Column({ type: 'datetime', nullable: true })
     publishedAt!: Date | null;
+
+    /** Satıcı taslağı incelemeye gönderdiğinde atanır. */
+    @Column({ type: 'datetime', nullable: true })
+    submittedAt!: Date | null;
+
+    /** Yöneticinin taslağı geri gönderirken bıraktığı not. */
+    @Column({ type: 'varchar', length: 1000, nullable: true })
+    reviewNote!: string | null;
 
     @CreateDateColumn()
     createdAt!: Date;

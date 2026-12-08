@@ -6,9 +6,11 @@ import { PaymentItemInputDto } from './payment-item-input.dto';
  * satış anında doldurulur.
  *
  * Her kayıt bir sürümdür: taslaklar (DRAFT) düzenlenebilir; yayımlanan (PUBLISHED)
- * sürüm değiştirilemez ve aynı kapsamdaki önceki yayın ARCHIVED olur.
+ * sürüm değiştirilemez ve aynı kapsamdaki önceki yayın ARCHIVED olur. Satıcıların
+ * kendi hesapları için yazdığı taslaklar IN_REVIEW durumunda yönetici onayı bekler;
+ * yönetici yayımlar veya bir notla taslağa geri gönderir.
  */
-export type AgreementTemplateStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+export type AgreementTemplateStatus = 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED' | 'ARCHIVED';
 
 export class AgreementTemplateDTO {
     id?: string;
@@ -39,8 +41,17 @@ export class AgreementTemplateDTO {
     version?: number | null = null;
 
     publishedAt?: Date | null = null;
+    /** Satıcı incelemeye gönderdiğinde atanır */
+    submittedAt?: Date | null = null;
+    /** Yöneticinin geri gönderirken bıraktığı not */
+    reviewNote?: string | null = null;
     createdAt?: Date;
     updatedAt?: Date;
+}
+
+/** Yöneticinin incelemedeki satıcı metnini geri gönderirken yazdığı not */
+export class AgreementTemplateRejectDTO {
+    note?: string;
 }
 
 export class AgreementTemplateSearchDTO {
@@ -125,7 +136,7 @@ export class AgreementRenderRequestDTO extends AgreementContextDTO {
     saleMode?: string;
 }
 
-/** Satışa özel doldurulmuş metin. `contentHash`, ödeme başlatılırken onay kanıtı olarak geri gönderilir. */
+/** Satışa özel doldurulmuş metin. `contentHash`, ödeme başlatılırken yeniden üretilen metinle karşılaştırılır. */
 export class RenderedAgreementDTO {
     templateId!: string;
     key!: string;
@@ -138,9 +149,30 @@ export class RenderedAgreementDTO {
     contentHash!: string;
 }
 
-export class AcceptedAgreementDTO {
-    templateId!: string;
-    contentHash!: string;
+/**
+ * Sunucunun bir satış için ürettiği metinlerin gösterim kaydı. Alıcı onayladığında
+ * `agreement-template/presentation/:id/accept` çağrılır; ödeme `agreementPresentationId`
+ * ile başlatılır. Kayıt kısa ömürlüdür ve tek bir ödemede kullanılabilir.
+ */
+export class AgreementPresentationDTO {
+    id!: string;
+    expiresAt!: Date;
+    documents!: RenderedAgreementDTO[];
+}
+
+export class AgreementAcceptanceDTO {
+    presentationId!: string;
+    acceptedAt!: Date;
+}
+
+/** Onayın kim tarafından, ne zaman ve nereden verildiği. Yalnızca yöneticilere döner. */
+export class AgreementAcceptanceAuditDTO {
+    presentationId!: string;
+    userId!: string;
+    presentedAt!: Date;
+    acceptedAt!: Date;
+    ipAddress?: string | null;
+    userAgent?: string | null;
 }
 
 /** Ödemeye bağlı, onaylanmış metnin değişmez kopyası */
@@ -156,6 +188,7 @@ export class PaymentAgreementDTO {
     content!: string;
     contentHash!: string;
     acceptedAt!: Date;
+    audit?: AgreementAcceptanceAuditDTO | null;
 }
 
 /** Kullanıcı/hesap kaynaklı değerlerin Markdown veya HTML olarak yorumlanmasını engeller. */

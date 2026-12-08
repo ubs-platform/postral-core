@@ -42,6 +42,13 @@ export class PaymentAgreement {
     @Column({ type: 'datetime' })
     acceptedAt!: Date;
 
+    /** Onayın verildiği gösterim (`AgreementPresentation`); kim/ne zaman/nereden bilgisi oradadır. */
+    @Column({ type: 'varchar', length: 64, nullable: true })
+    presentationId!: string | null;
+
+    @Column({ type: 'varchar', length: 64, nullable: true })
+    userId!: string | null;
+
     @CreateDateColumn()
     createdAt!: Date;
 }

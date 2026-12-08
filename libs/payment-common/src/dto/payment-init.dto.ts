@@ -1,6 +1,5 @@
 
 import { PaymentItemInputDto } from './payment-item-input.dto';
-import { AcceptedAgreementDTO, AgreementContextDTO } from './agreement-template.dto';
 
 export const MAX_PAYMENT_NOTE_LENGTH = 10_000;
 
@@ -39,12 +38,10 @@ export class PaymentInitDTO {
     failOnPaymentChannelFailure?: boolean; // If true, the payment initiation will fail if the selected payment channel encounters an error. This is useful for ensuring that the user is aware of any issues with the payment channel before proceeding.
 
     /**
-     * Alıcının onayladığı satış öncesi metinler (`agreement-template/render` çıktısındaki
-     * templateId + contentHash). PURCHASE ödemelerinde, satışa uyan yayımlanmış her
-     * şablon için zorunludur; metin değiştiyse ödeme başlatılmaz.
+     * Alıcının onayladığı metin gösteriminin kimliği (`agreement-template/render` →
+     * `presentation/:id/accept`). PURCHASE ödemelerinde satışa uyan yayımlanmış bir şablon
+     * varsa zorunludur; gösterim başka kullanıcıya aitse, süresi dolduysa, kullanıldıysa
+     * veya metin o andan beri değiştiyse ödeme başlatılmaz.
      */
-    agreements?: AcceptedAgreementDTO[];
-
-    /** Metinlerin doldurulduğu bağlam; render isteğindekiyle aynı olmalıdır. */
-    agreementContext?: AgreementContextDTO;
+    agreementPresentationId?: string;
 }

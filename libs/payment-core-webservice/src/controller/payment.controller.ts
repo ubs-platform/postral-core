@@ -29,7 +29,9 @@ import { exec } from 'child_process';
 import { CurrentUser, JwtAuthGuard } from '@ubs-platform/users-microservice-helper';
 import { UserAuthBackendDTO } from '@ubs-platform/users-common';
 import { ExternalPlatformPaymentService } from '../service/external-platform-payment.service';
-import { AgreementRenderService } from '../service/agreement-render.service';
+import { AgreementRenderService, isPostralAdmin } from '../service/agreement-render.service';
+import { AuthUtilService } from '../service/auth-util.service';
+import { PostralConstants } from '../util/consts';
 import { FastifyReply, FastifyRequest } from 'fastify';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,12 +44,30 @@ export class PaymentController {
         private paymentChannelConfigService: PaymentChannelConfigService,
         private externalPlatformPayments: ExternalPlatformPaymentService,
         private agreementRender: AgreementRenderService,
+        private authUtil: AuthUtilService,
     ) { }
 
+    /**
+     * Ödeme yalnızca giriş yapmış kullanıcı tarafından, kendi hesabı adına başlatılır
+     * (yöneticiler hariç). Satış metinlerinin onayı bu kullanıcıya bağlanır.
+     */
     @Post()
-    public async initialize(@Body() body: PaymentInitDTO) {
+    @UseGuards(JwtAuthGuard)
+    public async initialize(
+        @Body() body: PaymentInitDTO,
+        @CurrentUser() user: UserAuthBackendDTO,
+    ) {
+        if (!body?.customerAccountId) {
+            throw new BadRequestException('customerAccountId is required');
+        }
         await this.as.fetchOne(body.customerAccountId);
-        return await this.ps.init(body);
+        if (!isPostralAdmin(user)) {
+            await this.authUtil.checkUserEntityOwnership(
+                'GETID', user, { id: body.customerAccountId }, undefined,
+                PostralConstants.ENTITY_NAME_ACCOUNT, 'account',
+            );
+        }
+        return await this.ps.init(body, user);
     }
 
     @Post('external-platform')

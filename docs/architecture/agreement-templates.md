@@ -23,6 +23,35 @@ find placeholders are in `libs/payment-common/src/dto/agreement-template.dto.ts`
 - Publishing is rejected if the content uses a placeholder that is not in
   `AGREEMENT_TEMPLATE_PLACEHOLDERS`; drafts may contain unknown placeholders.
 
+## Seller texts
+
+A seller can write texts for their own account's sales. The routes are under
+`agreement-template/seller/:accountId/...` (`SellerAgreementTemplateController`,
+JWT).
+
+- **Access:** reads need view ownership of the account, and changes need edit
+  ownership (`ADMIN`/`POSTRAL-ADMIN` bypass this).
+- **Seller account:** forced to the route's account. A template of another
+  seller, or a platform template, behaves as missing (404).
+- **Routes:**
+  - `templates/_search`, `templates/:id`;
+  - create, update and delete for drafts;
+  - `submit`, `withdraw`, `archive`;
+  - `copy`, from the seller's own template or from a published platform text;
+  - `platform-templates/_search`, which lists the published platform texts.
+- **Limit:** at most `MAX_SELLER_OPEN_AGREEMENT_TEMPLATES` (50) non-archived
+  templates per seller.
+- **Review:** sellers cannot publish.
+  - `submit` moves a draft to `IN_REVIEW` (`submittedAt`). Unknown
+    placeholders are rejected at this step.
+  - While in review, a text cannot be edited. The seller can `withdraw` it
+    back to `DRAFT`.
+  - An admin publishes it (`publish` accepts `DRAFT` and `IN_REVIEW`) or
+    sends it back with `POST :id/reject {note}`. That returns it to `DRAFT`
+    with a `reviewNote`; publishing clears the note.
+- **Effect:** because seller scope weighs most in resolution, a published
+  seller text replaces the platform text for that seller's sales only.
+
 ## Resolution
 
 `GET /agreement-template/resolve?key=&locale=&entityGroup=&entityName=&sellerAccountId=`
@@ -56,26 +85,66 @@ filled texts contain the buyer's personal data. `AgreementRenderService`:
   Markdown- and HTML-escaped by `escapeAgreementValue`; a missing value
   becomes `—`.
 
-Each result carries `contentHash = sha256(templateId + "\n" + content)`.
+Each document carries `contentHash = sha256(templateId + "\n" + content)`.
 
-## Acceptance snapshot
+## Presentation and acceptance
 
-A `PURCHASE` payment init may send `agreements: [{templateId, contentHash}]`
-together with the same `agreementContext`. Init renders the texts again and
-requires every rendered document to be accepted unchanged:
+Consent is recorded on the server. Postral does not trust a flag sent by the
+client.
 
-- 409 `SALES_AGREEMENTS_NOT_ACCEPTED`: a rendered document was not accepted;
-- 409 `SALES_AGREEMENT_CHANGED`: a hash differs, so the template, price or
-  buyer data changed since the buyer saw it.
+1. `render` saves an `AgreementPresentation` and returns
+   `{id, expiresAt, documents}`. The presentation stores:
+   - the user, the customer account and a sale hash (`agreementSaleHash`:
+     items without notes, currency, sale mode and account);
+   - the normalized context;
+   - each document's `{templateId, contentHash}`;
+   - `presentedAt`, IP and user agent.
 
-Init then saves the payment and one `PaymentAgreement` row per document
-(title, version, locale, seller, encrypted content, hash, acceptedAt) in one
-transaction. If no template resolves for the sale, nothing is required;
-consumers decide which keys are mandatory (Lotus blocks book sales without
-`PRE_INFORMATION` and `DISTANCE_SALES`).
+   A presentation expires after 30 minutes (`AGREEMENT_PRESENTATION_TTL_MS`).
+2. `POST /agreement-template/presentation/:id/accept` (JWT) records
+   `acceptedAt`, IP and user agent when the buyer presses "Onaylıyorum".
+   - Only the user it was shown to can accept it. For anyone else it returns
+     404, so its existence does not leak.
+   - The first acceptance is kept. Accepting again returns it unchanged.
+3. `POST /payment` requires a JWT. A non-admin may only use their own customer
+   account. A `PURCHASE` init sends `agreementPresentationId`. Init renders the
+   texts again using the context stored with the presentation, then rejects
+   the init with 409 when:
+   - `SALES_AGREEMENTS_NOT_ACCEPTED`: there is no presentation, it was not
+     accepted, or it belongs to another user;
+   - `SALES_AGREEMENT_CHANGED`: the account or sale hash differs, or a
+     rendered document is not among the shown ones. This happens when the
+     template, price or buyer data changed;
+   - `SALES_AGREEMENT_EXPIRED`: the presentation has expired;
+   - `SALES_AGREEMENT_ALREADY_USED`: the presentation was used by another
+     payment.
+
+   Init saves the payment, marks the presentation consumed
+   (`consumedAt`, `paymentId`, single-use and atomic) and saves one
+   `PaymentAgreement` row per document, all in one transaction. Each row
+   holds the title, version, locale, seller, encrypted content, hash,
+   `acceptedAt`, `presentationId` and `userId`.
+
+If no template resolves for the sale, nothing is required. Consumers decide
+which keys are mandatory: Lotus blocks book sales without `PRE_INFORMATION`
+and `DISTANCE_SALES`.
+
+### IP addresses
+
+IPs are personal data and are stored encrypted with `CryptionUtil`.
+`readClientInfo` takes the address in this order:
+
+1. `X-Real-IP`, which the entry nginx (`tetakent-entry`) overwrites with
+   `$remote_addr`;
+2. the last `X-Forwarded-For` entry;
+3. the socket address.
+
+The first `X-Forwarded-For` entry is ignored because the client can set it.
 
 `GET /payment/:id/agreements` (JWT) returns the decrypted copies to an admin,
-the buyer, or a seller of one of the payment's items.
+the buyer, or a seller of one of the payment's items. Only admins (`ADMIN` or
+`POSTRAL-ADMIN`) also receive `audit`: the accepting user, the presentation and
+acceptance times, the IP and the user agent.
 
 Sending the copies to the buyer by e-mail (the durable-medium requirement) is
 not implemented yet; see [agreement-delivery-plan.md](./agreement-delivery-plan.md). Draft Turkish texts are in

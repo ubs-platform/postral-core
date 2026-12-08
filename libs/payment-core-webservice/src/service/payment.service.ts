@@ -1,3 +1,4 @@
+import { UserAuthBackendDTO } from '@ubs-platform/users-common';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Payment, PostralPaymentItem, RefundRequest } from '@tk-postral/postral-entities';
@@ -266,13 +267,18 @@ export class PaymentService extends TransactionalService {
         return await this.sellerPaymentOrderService.addSellerPaymentOrders(transactions, manager);
     }
 
-    async init(pdto: PaymentInitDTO): Promise<PaymentDTO> {
-        // Satışa uyan yayımlanmış metinler onaylanmadıysa veya değiştiyse ödeme oluşturulmaz.
-        const acceptedAgreements = await this.agreementRender.prepareAcceptedAgreements(pdto);
+    async init(pdto: PaymentInitDTO, user?: UserAuthBackendDTO | null): Promise<PaymentDTO> {
+        // Satışa uyan yayımlanmış metinler bu kullanıcıya gösterilip onaylanmadıysa veya
+        // o andan beri değiştiyse ödeme oluşturulmaz.
+        const acceptedAgreements = await this.agreementRender.prepareAcceptedAgreements(pdto, user);
         const p = await this.generateEntityFromInitDto(pdto);
+        const presentationId = acceptedAgreements[0]?.presentationId;
         const paymentSaved = acceptedAgreements.length
             ? await this.paymentrepo.manager.transaction(async (manager) => {
                 const saved = await manager.save(p);
+                if (presentationId) {
+                    await this.agreementRender.consumePresentation(manager, presentationId, saved.id);
+                }
                 await manager.save(acceptedAgreements.map((agreement) =>
                     Object.assign(agreement, { paymentId: saved.id })));
                 return saved;

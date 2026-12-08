@@ -9,6 +9,7 @@ import { AccountService } from '../service/account.service';
 import { PaymentChannelConfigService } from '../service/payment-channel-config.service';
 import { ExternalPlatformPaymentService } from '../service/external-platform-payment.service';
 import { AgreementRenderService } from '../service/agreement-render.service';
+import { AuthUtilService } from '../service/auth-util.service';
 
 describe('PaymentController checkout IP context', () => {
     it('overwrites body IP and ignores untrusted forwarding headers', async () => {
@@ -31,6 +32,7 @@ describe('PaymentController checkout IP context', () => {
                 { provide: AccountService, useValue: {} },
                 { provide: ExternalPlatformPaymentService, useValue: {} },
                 { provide: AgreementRenderService, useValue: {} },
+                { provide: AuthUtilService, useValue: {} },
                 {
                     provide: PaymentChannelConfigService,
                     useValue: {
@@ -87,6 +89,7 @@ describe('PaymentController checkout IP context', () => {
                 { provide: AccountService, useValue: {} },
                 { provide: ExternalPlatformPaymentService, useValue: {} },
                 { provide: AgreementRenderService, useValue: {} },
+                { provide: AuthUtilService, useValue: {} },
                 { provide: PaymentChannelConfigService, useValue: {} },
             ],
         }).compile();

@@ -6,11 +6,14 @@ import {
     UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { AgreementTemplate, PaymentAgreement } from '@tk-postral/postral-entities';
+import { AgreementPresentation, AgreementTemplate, PaymentAgreement } from '@tk-postral/postral-entities';
 import {
     AccountAddressDto,
     AccountDTO,
+    AgreementAcceptanceAuditDTO,
+    AgreementAcceptanceDTO,
     AgreementContextDTO,
+    AgreementPresentationDTO,
     AgreementRenderRequestDTO,
     PaymentAgreementDTO,
     PaymentInitDTO,
@@ -21,7 +24,8 @@ import {
 } from '@tk-postral/payment-common';
 import { UserAuthBackendDTO } from '@ubs-platform/users-common';
 import { createHash } from 'crypto';
-import { Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
+import { ClientInfo } from '../util/client-info.util';
 import { CryptionUtil } from '../util/cryption-util';
 import { PostralConstants } from '../util/consts';
 import { AccountService } from './account.service';
@@ -33,6 +37,14 @@ import { PaymentChannelConfigService } from './payment-channel-config.service';
 
 const LOCALE_PATTERN = /^[a-z]{2}-[a-z]{2}$/;
 const MAX_LABEL_LENGTH = 100;
+const MAX_LABEL_COUNT = 20;
+/** Gösterilen metinlerin onaylanıp ödemenin başlatılabileceği süre */
+export const AGREEMENT_PRESENTATION_TTL_MS = 30 * 60 * 1000;
+export const POSTRAL_ADMIN_ROLES = ['ADMIN', 'POSTRAL-ADMIN'];
+
+export function isPostralAdmin(user?: UserAuthBackendDTO | null): boolean {
+    return !!user?.roles?.some((role) => POSTRAL_ADMIN_ROLES.includes(role));
+}
 
 export interface AgreementRenderInput {
     items: PaymentItemInputDto[];
@@ -44,6 +56,35 @@ export interface AgreementRenderInput {
 
 export function agreementContentHash(templateId: string, content: string): string {
     return createHash('sha256').update(`${templateId}\n${content}`, 'utf8').digest('hex');
+}
+
+/**
+ * Bir satışın kimliği: kalemler (not hariç), para birimi, satış modu ve alıcı hesabı.
+ * Gösterilen metinlerin aynı satış için onaylandığını doğrulamak için kullanılır.
+ */
+export function agreementSaleHash(sale: {
+    items: PaymentItemInputDto[];
+    currency: string;
+    saleMode?: string;
+    customerAccountId: string;
+}): string {
+    const items = (sale.items ?? [])
+        .map((item) => JSON.stringify([
+            item.itemId ?? '', item.entityGroup ?? '', item.entityName ?? '', item.entityId ?? '',
+            item.variation ?? '', item.unit ?? '', Number(item.quantity) || 0,
+        ]))
+        .sort();
+    const canonical = JSON.stringify([
+        sale.customerAccountId ?? '',
+        (sale.currency ?? '').trim().toUpperCase(),
+        sale.saleMode?.trim() || 'DEFAULT',
+        items,
+    ]);
+    return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+function conflict(code: string, message: string): ConflictException {
+    return new ConflictException({ code, message });
 }
 
 export function formatAgreementAddress(address?: AccountAddressDto | null): string {
@@ -68,6 +109,19 @@ function intlLocale(locale: string): string {
 function normalizeLocale(locale: unknown): string {
     const value = typeof locale === 'string' ? locale.trim().toLowerCase() : '';
     return LOCALE_PATTERN.test(value) ? value : 'tr-tr';
+}
+
+function normalizeContext(context?: AgreementContextDTO | null): AgreementContextDTO {
+    const channel = typeof context?.paymentChannelId === 'string' ? context.paymentChannelId.trim() : '';
+    const labels = Object.entries(context?.variationLabels ?? {})
+        .filter(([key, value]) => typeof key === 'string' && typeof value === 'string')
+        .slice(0, MAX_LABEL_COUNT)
+        .map(([key, value]): [string, string] => [key.slice(0, MAX_LABEL_LENGTH), value.trim().slice(0, MAX_LABEL_LENGTH)]);
+    return {
+        locale: normalizeLocale(context?.locale),
+        ...(channel ? { paymentChannelId: channel.slice(0, 64) } : {}),
+        ...(labels.length ? { variationLabels: Object.fromEntries(labels) } : {}),
+    };
 }
 
 function variationLabel(variation: string, labels: unknown): string {
@@ -96,6 +150,8 @@ export class AgreementRenderService {
         private readonly templates: Repository<AgreementTemplate>,
         @InjectRepository(PaymentAgreement)
         private readonly paymentAgreements: Repository<PaymentAgreement>,
+        @InjectRepository(AgreementPresentation)
+        private readonly presentations: Repository<AgreementPresentation>,
         private readonly calculation: OrderCalculationService,
         private readonly accounts: AccountService,
         private readonly addresses: AddressService,
@@ -104,11 +160,15 @@ export class AgreementRenderService {
         private readonly cryption: CryptionUtil,
     ) {}
 
-    /** Alıcı hesabı kullanıcıya ait değilse kişisel bilgileri içeren metin üretilmez. */
-    async renderForUser(
+    /**
+     * Satışa uyan metinleri doldurur ve kime, ne zaman, nereden gösterildiğini kaydeder.
+     * Alıcı hesabı kullanıcıya ait değilse kişisel bilgileri içeren metin üretilmez.
+     */
+    async present(
         request: AgreementRenderRequestDTO,
         user: UserAuthBackendDTO,
-    ): Promise<RenderedAgreementDTO[]> {
+        client: ClientInfo = {},
+    ): Promise<AgreementPresentationDTO> {
         if (!request?.customerAccountId || !Array.isArray(request.items) || !request.items.length) {
             throw new BadRequestException('AGREEMENT_RENDER_REQUIRES_ITEMS_AND_ACCOUNT');
         }
@@ -120,13 +180,52 @@ export class AgreementRenderService {
             'GETID', user, { id: request.customerAccountId }, undefined,
             PostralConstants.ENTITY_NAME_ACCOUNT, 'account',
         );
-        const { items, customerAccountId, currency, saleMode, ...context } = request;
-        return this.render({ items, customerAccountId, currency, saleMode, context });
+        const { items, customerAccountId, currency, saleMode, ...rawContext } = request;
+        const context = normalizeContext(rawContext);
+        const documents = await this.render({ items, customerAccountId, currency, saleMode, context });
+        const presentedAt = this.now();
+        const saved = await this.presentations.save(Object.assign(new AgreementPresentation(), {
+            userId: user.id,
+            customerAccountId,
+            saleHash: agreementSaleHash({ items, currency, saleMode, customerAccountId }),
+            context: JSON.stringify(context),
+            documents: JSON.stringify(documents.map(({ templateId, contentHash }) => ({ templateId, contentHash }))),
+            presentedAt,
+            presentedIp: this.encrypt(client.ipAddress),
+            presentedUserAgent: client.userAgent ?? null,
+            expiresAt: new Date(presentedAt.getTime() + AGREEMENT_PRESENTATION_TTL_MS),
+        }));
+        return { id: saved.id, expiresAt: saved.expiresAt, documents };
+    }
+
+    /** Alıcının "Onaylıyorum" anını kaydeder. İlk onay geçerlidir; tekrar çağrı onu döndürür. */
+    async accept(
+        presentationId: string,
+        user: UserAuthBackendDTO,
+        client: ClientInfo = {},
+    ): Promise<AgreementAcceptanceDTO> {
+        const presentation = await this.findOwnPresentation(presentationId, user);
+        if (presentation.consumedAt) {
+            throw conflict('SALES_AGREEMENT_ALREADY_USED', 'Bu sözleşme onayı başka bir ödemede kullanıldı.');
+        }
+        if (presentation.acceptedAt) {
+            return { presentationId: presentation.id, acceptedAt: presentation.acceptedAt };
+        }
+        const acceptedAt = this.now();
+        if (presentation.expiresAt.getTime() <= acceptedAt.getTime()) {
+            throw conflict('SALES_AGREEMENT_EXPIRED', 'Sözleşme metinlerinin onay süresi doldu. Lütfen metinleri tekrar açıp onaylayınız.');
+        }
+        await this.presentations.update(
+            { id: presentation.id, acceptedAt: IsNull() },
+            { acceptedAt, acceptedIp: this.encrypt(client.ipAddress), acceptedUserAgent: client.userAgent ?? null },
+        );
+        const stored = await this.presentations.findOne({ where: { id: presentation.id } });
+        return { presentationId: presentation.id, acceptedAt: stored?.acceptedAt ?? acceptedAt };
     }
 
     async render(input: AgreementRenderInput): Promise<RenderedAgreementDTO[]> {
-        const context = input.context ?? {};
-        const locale = normalizeLocale(context.locale);
+        const context = normalizeContext(input.context);
+        const locale = context.locale ?? 'tr-tr';
         const published = await this.templates.find({ where: { locale, status: 'PUBLISHED' } });
         if (!published.length) {
             return [];
@@ -203,55 +302,86 @@ export class AgreementRenderService {
     }
 
     /**
-     * PURCHASE ödemelerinde, satışa uyan her metnin alıcı tarafından aynen onaylandığını
-     * doğrular ve kaydedilecek kopyaları (henüz paymentId olmadan) döndürür.
+     * PURCHASE ödemelerinde, satışa uyan her metnin ödemeyi başlatan kullanıcıya gösterilip
+     * onu tarafından aynen onaylandığını doğrular ve kaydedilecek kopyaları (henüz paymentId
+     * olmadan) döndürür. Gösterim, ödemeyle aynı işlemde {@link consumePresentation} ile
+     * kullanılmış sayılmalıdır.
      */
-    async prepareAcceptedAgreements(pdto: PaymentInitDTO): Promise<PaymentAgreement[]> {
+    async prepareAcceptedAgreements(
+        pdto: PaymentInitDTO,
+        user?: UserAuthBackendDTO | null,
+    ): Promise<PaymentAgreement[]> {
         if (pdto.type !== 'PURCHASE' || !pdto.items?.length) {
             return [];
         }
+        const presentationId = typeof pdto.agreementPresentationId === 'string' ? pdto.agreementPresentationId : '';
+        const presentation = presentationId && user?.id
+            ? await this.presentations.findOne({ where: { id: presentationId } })
+            : null;
+        const context = presentation ? normalizeContext(JSON.parse(presentation.context)) : normalizeContext({});
         const rendered = await this.render({
             items: pdto.items,
             customerAccountId: pdto.customerAccountId,
             currency: pdto.currency,
             saleMode: pdto.saleMode,
-            context: pdto.agreementContext,
+            context,
         });
-        const accepted = Array.isArray(pdto.agreements) ? pdto.agreements : [];
-        const acceptedAt = this.now();
-        return rendered.map((document) => {
-            const forTemplate = accepted.filter((item) => item?.templateId === document.templateId);
-            if (!forTemplate.length) {
-                throw new ConflictException({
-                    code: 'SALES_AGREEMENTS_NOT_ACCEPTED',
-                    message: `"${document.title}" onaylanmadan ödeme başlatılamaz.`,
-                });
-            }
-            if (!forTemplate.some((item) => item.contentHash === document.contentHash)) {
-                throw new ConflictException({
-                    code: 'SALES_AGREEMENT_CHANGED',
-                    message: `"${document.title}" metni onayladığınızdan bu yana değişti. Lütfen metni tekrar okuyup onaylayınız.`,
-                });
-            }
-            return Object.assign(new PaymentAgreement(), {
-                templateId: document.templateId,
-                key: document.key,
-                title: document.title,
-                templateVersion: document.version,
-                locale: document.locale,
-                sellerAccountId: document.sellerAccountId ?? null,
-                content: this.cryption.encryptWithConfig(document.content) ?? document.content,
-                contentHash: document.contentHash,
-                acceptedAt,
-            });
-        });
+        if (!rendered.length) {
+            return [];
+        }
+        if (!presentation || presentation.userId !== user?.id || !presentation.acceptedAt) {
+            throw conflict('SALES_AGREEMENTS_NOT_ACCEPTED',
+                `"${rendered[0].title}" onaylanmadan ödeme başlatılamaz.`);
+        }
+        if (presentation.consumedAt) {
+            throw conflict('SALES_AGREEMENT_ALREADY_USED', 'Bu sözleşme onayı başka bir ödemede kullanıldı.');
+        }
+        if (presentation.expiresAt.getTime() <= this.now().getTime()) {
+            throw conflict('SALES_AGREEMENT_EXPIRED', 'Sözleşme metinlerinin onay süresi doldu. Lütfen metinleri tekrar açıp onaylayınız.');
+        }
+        const changed = conflict('SALES_AGREEMENT_CHANGED',
+            'Sözleşme metinleri onayladığınızdan bu yana değişti. Lütfen metinleri tekrar okuyup onaylayınız.');
+        if (presentation.customerAccountId !== pdto.customerAccountId || presentation.saleHash !== agreementSaleHash(pdto)) {
+            throw changed;
+        }
+        const shown = new Set((JSON.parse(presentation.documents) as { templateId: string; contentHash: string }[])
+            .map((document) => `${document.templateId}:${document.contentHash}`));
+        if (shown.size !== rendered.length || rendered.some((document) => !shown.has(`${document.templateId}:${document.contentHash}`))) {
+            throw changed;
+        }
+        return rendered.map((document) => Object.assign(new PaymentAgreement(), {
+            templateId: document.templateId,
+            key: document.key,
+            title: document.title,
+            templateVersion: document.version,
+            locale: document.locale,
+            sellerAccountId: document.sellerAccountId ?? null,
+            content: this.cryption.encryptWithConfig(document.content) ?? document.content,
+            contentHash: document.contentHash,
+            acceptedAt: presentation.acceptedAt,
+            presentationId: presentation.id,
+            userId: presentation.userId,
+        }));
+    }
+
+    /** Gösterimi ödemeye bağlar; aynı gösterimle ikinci bir ödeme açılamaz. */
+    async consumePresentation(manager: EntityManager, presentationId: string, paymentId: string): Promise<void> {
+        const result = await manager.update(
+            AgreementPresentation,
+            { id: presentationId, consumedAt: IsNull() },
+            { consumedAt: this.now(), paymentId },
+        );
+        if (result.affected !== 1) {
+            throw conflict('SALES_AGREEMENT_ALREADY_USED', 'Bu sözleşme onayı başka bir ödemede kullanıldı.');
+        }
     }
 
     async findForPayment(
         payment: { id: string; customerAccountId?: string; items?: { sellerAccountId?: string }[] },
         user: UserAuthBackendDTO,
     ): Promise<PaymentAgreementDTO[]> {
-        if (!user?.roles?.includes('ADMIN')) {
+        const admin = isPostralAdmin(user);
+        if (!admin) {
             const accountIds = new Set(await this.authUtil.fetchUserAccountIds(user.id));
             const related = [payment.customerAccountId, ...(payment.items ?? []).map((item) => item.sellerAccountId)];
             if (!related.some((id) => id && accountIds.has(id))) {
@@ -262,6 +392,7 @@ export class AgreementRenderService {
             where: { paymentId: payment.id },
             order: { key: 'ASC', createdAt: 'ASC' },
         });
+        const audits = admin ? await this.findAudits(rows) : new Map<string, AgreementAcceptanceAuditDTO>();
         return rows.map((row) => ({
             id: row.id,
             paymentId: row.paymentId,
@@ -274,7 +405,49 @@ export class AgreementRenderService {
             content: this.cryption.decryptWithConfig(row.content, 'USE_DEFAULT') ?? '',
             contentHash: row.contentHash,
             acceptedAt: row.acceptedAt,
+            audit: (row.presentationId && audits.get(row.presentationId)) || null,
         }));
+    }
+
+    private async findAudits(rows: PaymentAgreement[]): Promise<Map<string, AgreementAcceptanceAuditDTO>> {
+        const ids = [...new Set(rows.map((row) => row.presentationId).filter((id): id is string => !!id))];
+        if (!ids.length) {
+            return new Map();
+        }
+        const presentations = await this.presentations.find({ where: { id: In(ids) } });
+        return new Map(presentations.map((presentation) => [presentation.id, {
+            presentationId: presentation.id,
+            userId: presentation.userId,
+            presentedAt: presentation.presentedAt,
+            acceptedAt: presentation.acceptedAt as Date,
+            ipAddress: this.decrypt(presentation.acceptedIp),
+            userAgent: presentation.acceptedUserAgent,
+        }]));
+    }
+
+    private async findOwnPresentation(id: string, user: UserAuthBackendDTO): Promise<AgreementPresentation> {
+        const presentation = typeof id === 'string' && id
+            ? await this.presentations.findOne({ where: { id } })
+            : null;
+        // Başkasının gösterimi "yok" gibi davranır; varlığı sızdırılmaz.
+        if (!presentation || presentation.userId !== user?.id) {
+            throw new NotFoundException('AGREEMENT_PRESENTATION_NOT_FOUND');
+        }
+        return presentation;
+    }
+
+    private encrypt(value?: string | null): string | null {
+        if (!value) {
+            return null;
+        }
+        return this.cryption.encryptWithConfig(value) ?? value;
+    }
+
+    private decrypt(value?: string | null): string | null {
+        if (!value) {
+            return null;
+        }
+        return this.cryption.decryptWithConfig(value, 'USE_DEFAULT') ?? null;
     }
 
     private sellerValues(seller: AccountDTO | null, address?: AccountAddressDto | null) {

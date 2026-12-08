@@ -36,6 +36,7 @@ import { ReportPlatform } from './report-platform.entity';
 import { PlatformSetup } from './platform-setup.entity';
 import { AgreementTemplate } from './agreement-template.entity';
 import { PaymentAgreement } from './payment-agreement.entity';
+import { AgreementPresentation } from './agreement-presentation.entity';
 
 export { PaymentChannelConfig };
 
@@ -43,6 +44,7 @@ export const PaymentsEntities = [
     PlatformSetup,
     AgreementTemplate,
     PaymentAgreement,
+    AgreementPresentation,
     PostralPaymentItem,
     Payment,
     PostralPaymentTax,
@@ -87,6 +89,7 @@ export {
     PlatformSetup,
     AgreementTemplate,
     PaymentAgreement,
+    AgreementPresentation,
     PostralPaymentItem,
     Payment,
     PostralPaymentTax,

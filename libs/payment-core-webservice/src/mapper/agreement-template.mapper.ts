@@ -17,6 +17,8 @@ export class AgreementTemplateMapper {
             status: entity.status,
             version: entity.version,
             publishedAt: entity.publishedAt,
+            submittedAt: entity.submittedAt,
+            reviewNote: entity.reviewNote,
             createdAt: entity.createdAt,
             updatedAt: entity.updatedAt,
         };

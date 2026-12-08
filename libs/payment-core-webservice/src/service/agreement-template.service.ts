@@ -13,14 +13,17 @@ import {
     findUnknownAgreementTemplatePlaceholders,
 } from '@tk-postral/payment-common';
 import { SearchResult } from '@ubs-platform/crud-base-common';
-import { EntityManager, FindOptionsWhere, IsNull, Repository } from 'typeorm';
+import { EntityManager, FindOptionsWhere, IsNull, Not, Repository } from 'typeorm';
 import { AgreementTemplateMapper } from '../mapper/agreement-template.mapper';
 import { TypeormSearchUtil } from './base/typeorm-search-util';
 
 const KEY_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
 const LOCALE_PATTERN = /^[a-z]{2}-[a-z]{2}$/;
 const MAX_CONTENT_LENGTH = 1_000_000;
-const STATUSES = ['DRAFT', 'PUBLISHED', 'ARCHIVED'];
+const STATUSES = ['DRAFT', 'IN_REVIEW', 'PUBLISHED', 'ARCHIVED'];
+/** Bir satıcının arşivlenmemiş şablon sayısı sınırı (taslak/inceleme/yayın) */
+export const MAX_SELLER_OPEN_AGREEMENT_TEMPLATES = 50;
+const MAX_REVIEW_NOTE_LENGTH = 1000;
 
 type AgreementTemplateScope = Pick<
     AgreementTemplate,
@@ -47,6 +50,7 @@ function optionalText(value: unknown, field: string, maxLength: number): string 
  */
 export function normalizeAgreementTemplateInput(
     dto: Partial<AgreementTemplateDTO> | undefined,
+    forcedSellerAccountId?: string,
 ): Pick<AgreementTemplate, 'title' | 'content'> & AgreementTemplateScope {
     const key = optionalText(dto?.key, 'KEY', 64)?.toUpperCase();
     if (!key || !KEY_PATTERN.test(key)) {
@@ -67,7 +71,8 @@ export function normalizeAgreementTemplateInput(
     if (entityName && !entityGroup) {
         throw new BadRequestException('Ürün adı kapsamı için ürün grubu da belirtilmelidir.');
     }
-    const sellerAccountId = optionalText(dto?.sellerAccountId, 'SELLER_ACCOUNT_ID', 64);
+    // Satıcı kendi metnini yalnızca kendi hesabı için yazabilir; istekteki değer yok sayılır.
+    const sellerAccountId = forcedSellerAccountId ?? optionalText(dto?.sellerAccountId, 'SELLER_ACCOUNT_ID', 64);
     const content = typeof dto?.content === 'string' ? dto.content : '';
     if (!content.trim()) {
         throw new BadRequestException('İçerik boş olamaz.');
@@ -123,10 +128,32 @@ export class AgreementTemplateService {
         if (query.status && STATUSES.includes(query.status)) {
             filter.status = query.status;
         }
+        return this.searchWhere(filter, query);
+    }
+
+    /** Satıcının kendi şablonları (tüm durumlar). */
+    searchForSeller(
+        sellerAccountId: string,
+        query: AgreementTemplateSearchDTO = {},
+    ): Promise<SearchResult<AgreementTemplateDTO>> {
+        return this.search({ ...query, sellerAccountId });
+    }
+
+    /** Satıcıların başlangıç olarak kopyalayabileceği, yayındaki platform metinleri. */
+    searchPlatformTemplates(
+        query: AgreementTemplateSearchDTO = {},
+    ): Promise<SearchResult<AgreementTemplateDTO>> {
+        return this.searchWhere({ status: 'PUBLISHED', sellerAccountId: IsNull() }, query);
+    }
+
+    private async searchWhere(
+        filter: FindOptionsWhere<AgreementTemplate>,
+        query: AgreementTemplateSearchDTO,
+    ): Promise<SearchResult<AgreementTemplateDTO>> {
         const result = await TypeormSearchUtil.modelSearch(
             this.repo,
-            query.size || 20,
-            query.page || 0,
+            Math.min(Number(query.size) || 20, 100),
+            Number(query.page) || 0,
             { key: 'asc', updatedAt: 'desc' },
             [],
             filter,
@@ -187,13 +214,10 @@ export class AgreementTemplateService {
     async publish(id: string): Promise<AgreementTemplateDTO> {
         const published = await this.repo.manager.transaction(async (manager) => {
             const entity = await this.findOrThrow(manager, id, true);
-            this.assertDraft(entity);
-            const unknown = findUnknownAgreementTemplatePlaceholders(entity.content);
-            if (unknown.length) {
-                throw new BadRequestException(
-                    `Tanımsız yer tutucular: ${unknown.map((key) => `{{${key}}}`).join(', ')}`,
-                );
+            if (entity.status !== 'DRAFT' && entity.status !== 'IN_REVIEW') {
+                this.assertDraft(entity);
             }
+            this.assertKnownPlaceholders(entity.content);
             const scopeRows = await manager.find(AgreementTemplate, {
                 where: this.scopeWhere(entity),
                 lock: { mode: 'pessimistic_write' },
@@ -208,6 +232,7 @@ export class AgreementTemplateService {
             entity.status = 'PUBLISHED';
             entity.version = latestVersion + 1;
             entity.publishedAt = new Date();
+            entity.reviewNote = null;
             return manager.save(entity);
         });
         return this.mapper.toDto(published);
@@ -221,6 +246,138 @@ export class AgreementTemplateService {
         }
         entity.status = 'ARCHIVED';
         return this.mapper.toDto(await this.repo.save(entity));
+    }
+
+    /** Yönetici, incelemedeki satıcı metnini bir notla taslağa geri gönderir. */
+    async reject(id: string, note?: unknown): Promise<AgreementTemplateDTO> {
+        const entity = await this.findOrThrow(this.repo.manager, id);
+        if (entity.status !== 'IN_REVIEW') {
+            throw new ConflictException('Yalnızca incelemedeki şablonlar geri gönderilebilir.');
+        }
+        entity.status = 'DRAFT';
+        entity.submittedAt = null;
+        entity.reviewNote = optionalText(note, 'REVIEW_NOTE', MAX_REVIEW_NOTE_LENGTH);
+        return this.mapper.toDto(await this.repo.save(entity));
+    }
+
+    // --- Satıcının kendi hesabı için yazdığı metinler -------------------------------
+    // Tüm işlemler şablonun bu satıcıya ait olduğunu doğrular; başkasınınki "yok" sayılır.
+    // Satıcı yayımlayamaz: taslağı incelemeye gönderir, yönetici yayımlar.
+
+    async getForSeller(sellerAccountId: string, id: string): Promise<AgreementTemplateDTO> {
+        return this.mapper.toDto(await this.findSellerTemplate(sellerAccountId, id));
+    }
+
+    async createSellerDraft(sellerAccountId: string, dto: AgreementTemplateDTO): Promise<AgreementTemplateDTO> {
+        const input = normalizeAgreementTemplateInput(dto, sellerAccountId);
+        await this.assertSellerLimit(sellerAccountId);
+        const entity = this.repo.create({
+            ...input,
+            status: 'DRAFT',
+            version: null,
+            publishedAt: null,
+            submittedAt: null,
+            reviewNote: null,
+        });
+        return this.mapper.toDto(await this.repo.save(entity));
+    }
+
+    async updateSellerDraft(
+        sellerAccountId: string,
+        id: string,
+        dto: AgreementTemplateDTO,
+    ): Promise<AgreementTemplateDTO> {
+        const entity = await this.findSellerTemplate(sellerAccountId, id);
+        this.assertDraft(entity);
+        Object.assign(entity, normalizeAgreementTemplateInput(dto, sellerAccountId));
+        return this.mapper.toDto(await this.repo.save(entity));
+    }
+
+    async removeSellerDraft(sellerAccountId: string, id: string): Promise<void> {
+        const entity = await this.findSellerTemplate(sellerAccountId, id);
+        this.assertDraft(entity);
+        await this.repo.remove(entity);
+    }
+
+    async submitForReview(sellerAccountId: string, id: string): Promise<AgreementTemplateDTO> {
+        const entity = await this.findSellerTemplate(sellerAccountId, id);
+        this.assertDraft(entity);
+        this.assertKnownPlaceholders(entity.content);
+        entity.status = 'IN_REVIEW';
+        entity.submittedAt = new Date();
+        entity.reviewNote = null;
+        return this.mapper.toDto(await this.repo.save(entity));
+    }
+
+    async withdrawReview(sellerAccountId: string, id: string): Promise<AgreementTemplateDTO> {
+        const entity = await this.findSellerTemplate(sellerAccountId, id);
+        if (entity.status !== 'IN_REVIEW') {
+            throw new ConflictException('Yalnızca incelemedeki şablonlar geri çekilebilir.');
+        }
+        entity.status = 'DRAFT';
+        entity.submittedAt = null;
+        return this.mapper.toDto(await this.repo.save(entity));
+    }
+
+    async archiveForSeller(sellerAccountId: string, id: string): Promise<AgreementTemplateDTO> {
+        await this.findSellerTemplate(sellerAccountId, id);
+        return this.archive(id);
+    }
+
+    /**
+     * Satıcının kendi şablonundan veya yayındaki bir platform metninden, satıcının
+     * hesabına ait yeni bir taslak oluşturur.
+     */
+    async copyForSeller(sellerAccountId: string, id: string): Promise<AgreementTemplateDTO> {
+        const source = await this.findOrThrow(this.repo.manager, id);
+        const isPlatformText = source.sellerAccountId == null && source.status === 'PUBLISHED';
+        if (source.sellerAccountId !== sellerAccountId && !isPlatformText) {
+            throw new NotFoundException('AGREEMENT_TEMPLATE_NOT_FOUND');
+        }
+        await this.assertSellerLimit(sellerAccountId);
+        const draft = this.repo.create({
+            key: source.key,
+            title: source.title,
+            locale: source.locale,
+            entityGroup: source.entityGroup,
+            entityName: source.entityName,
+            sellerAccountId,
+            content: source.content,
+            status: 'DRAFT',
+            version: null,
+            publishedAt: null,
+            submittedAt: null,
+            reviewNote: null,
+        });
+        return this.mapper.toDto(await this.repo.save(draft));
+    }
+
+    private async findSellerTemplate(sellerAccountId: string, id: string): Promise<AgreementTemplate> {
+        const entity = await this.findOrThrow(this.repo.manager, id);
+        if (!sellerAccountId || entity.sellerAccountId !== sellerAccountId) {
+            throw new NotFoundException('AGREEMENT_TEMPLATE_NOT_FOUND');
+        }
+        return entity;
+    }
+
+    private async assertSellerLimit(sellerAccountId: string): Promise<void> {
+        const open = await this.repo.count({
+            where: { sellerAccountId, status: Not('ARCHIVED') },
+        });
+        if (open >= MAX_SELLER_OPEN_AGREEMENT_TEMPLATES) {
+            throw new BadRequestException(
+                `En fazla ${MAX_SELLER_OPEN_AGREEMENT_TEMPLATES} açık şablon olabilir; kullanılmayan taslakları silin.`,
+            );
+        }
+    }
+
+    private assertKnownPlaceholders(content: string): void {
+        const unknown = findUnknownAgreementTemplatePlaceholders(content);
+        if (unknown.length) {
+            throw new BadRequestException(
+                `Tanımsız yer tutucular: ${unknown.map((key) => `{{${key}}}`).join(', ')}`,
+            );
+        }
     }
 
     /** Satış bağlamına en özel şekilde uyan yayımlanmış şablonu döndürür. */
@@ -267,6 +424,11 @@ export class AgreementTemplateService {
     }
 
     private assertDraft(entity: AgreementTemplate): void {
+        if (entity.status === 'IN_REVIEW') {
+            throw new ConflictException(
+                'İncelemedeki şablon değiştirilemez; önce geri çekilmeli veya yönetici tarafından geri gönderilmelidir.',
+            );
+        }
         if (entity.status !== 'DRAFT') {
             throw new ConflictException(
                 'Yayımlanmış veya arşivlenmiş şablonlar değiştirilemez; yeni bir taslak oluşturun.',

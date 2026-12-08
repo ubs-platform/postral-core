@@ -75,6 +75,7 @@ import { PaymentChannelConfigController } from './controller/payment-channel-con
 import { AgreementTemplateService } from './service/agreement-template.service';
 import { AgreementTemplateMapper } from './mapper/agreement-template.mapper';
 import { AgreementTemplateController } from './controller/agreement-template.controller';
+import { SellerAgreementTemplateController } from './controller/seller-agreement-template.controller';
 import { AgreementRenderService } from './service/agreement-render.service';
 import { ExternalPlatformService } from './service/external-platform.service';
 import { ExternalPlatformMapper } from './mapper/external-platform.mapper';
@@ -187,6 +188,7 @@ import { NonProductionGuard } from './guard/non-production.guard';
         WebhookConfigController,
         PaymentChannelConfigController,
         AgreementTemplateController,
+        SellerAgreementTemplateController,
         ExternalPlatformController,
     ],
 })

@@ -60,21 +60,16 @@ meet this on its own.
 - Should the seller also receive a copy?
 - Legal review: is an inline HTML mail enough, or is a PDF required?
 
-## 2. Unauthenticated payment routes (pre-existing)
+## 2. Unauthenticated payment route (pre-existing)
 
-Unrelated to agreements, but found while adding them:
+`POST /payment` has required a JWT and account ownership since 2026-12-08 (see
+[agreement-templates.md](./agreement-templates.md)).
 
-- `POST /payment` (payment init) and `GET /payment/:id/full` have no
-  authentication guard.
-- Agreement enforcement still holds. Init renders and checks the texts itself,
-  and `GET /payment/:id/agreements` requires a JWT plus buyer, seller or admin
-  access.
-- However, `:full` exposes payment details to anyone who has a payment ID.
+`GET /payment/:id/full` still has no authentication guard, so it shows payment
+details to anyone who has a payment ID. Check which consumers depend on it being
+anonymous:
 
-Check which consumers depend on the routes being anonymous:
-
-- the lotus checkout;
-- the payment-wait polling;
+- the lotus payment-wait polling;
 - external platforms.
 
 Then add `JwtAuthGuard` with the same access rule as `findForPayment`.
