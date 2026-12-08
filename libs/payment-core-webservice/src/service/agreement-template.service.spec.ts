@@ -213,6 +213,17 @@ describe('AgreementTemplateService', () => {
                 .resolves.toMatchObject({ status: 'PUBLISHED', version: 1, reviewNote: null });
         });
 
+        it('returns to the platform text by archiving only the seller\'s published texts of that key', async () => {
+            const own = template({ id: 'own', sellerAccountId: 'seller', status: 'PUBLISHED', version: 2 });
+            repo.find.mockImplementationOnce(async ({ where }: { where: Record<string, unknown> }) => {
+                expect(where).toEqual({ sellerAccountId: 'seller', key: 'DISTANCE_SALES', locale: 'tr-tr', status: 'PUBLISHED' });
+                return [own];
+            });
+            await expect(service.useDefaultForSeller('seller', 'distance_sales', undefined)).resolves.toBe(1);
+            expect(own.status).toBe('ARCHIVED');
+            await expect(service.useDefaultForSeller('seller', 'bad key', 'tr-tr')).rejects.toThrow(BadRequestException);
+        });
+
         it('copies own templates or published platform texts into seller drafts', async () => {
             rows = [template({ id: 'platform', status: 'PUBLISHED', version: 2 })];
             await expect(service.copyForSeller('seller', 'platform'))

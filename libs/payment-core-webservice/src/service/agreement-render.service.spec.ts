@@ -174,6 +174,11 @@ describe('AgreementRenderService', () => {
         expect(presentations.size).toBe(0);
     });
 
+    it('lets admins present texts for any account', async () => {
+        await service.present({ ...input, ...input.context } as never, { id: 'admin', roles: ['POSTRAL-ADMIN'] } as never);
+        expect(authUtil.checkUserEntityOwnership).not.toHaveBeenCalled();
+    });
+
     it('records who was shown which texts, when and from where', async () => {
         const result = await service.present({ ...input, ...input.context } as never, buyerUser, client);
 

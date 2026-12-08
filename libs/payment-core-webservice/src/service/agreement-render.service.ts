@@ -176,10 +176,13 @@ export class AgreementRenderService {
         if (account.isExternal) {
             throw new UnauthorizedException('External accounts cannot be used for checkout agreements.');
         }
-        await this.authUtil.checkUserEntityOwnership(
-            'GETID', user, { id: request.customerAccountId }, undefined,
-            PostralConstants.ENTITY_NAME_ACCOUNT, 'account',
-        );
+        // Yöneticiler (ör. satış simülasyonu) her hesabın bilgisini zaten görebilir.
+        if (!isPostralAdmin(user)) {
+            await this.authUtil.checkUserEntityOwnership(
+                'GETID', user, { id: request.customerAccountId }, undefined,
+                PostralConstants.ENTITY_NAME_ACCOUNT, 'account',
+            );
+        }
         const { items, customerAccountId, currency, saleMode, ...rawContext } = request;
         const context = normalizeContext(rawContext);
         const documents = await this.render({ items, customerAccountId, currency, saleMode, context });

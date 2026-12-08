@@ -124,6 +124,17 @@ export class SellerAgreementTemplateController {
         return this.service.archiveForSeller(accountId, id);
     }
 
+    /** Bu metin türünde kendi yayındaki metnini kaldırıp platformun varsayılan metnine döner. */
+    @Post('use-default')
+    async useDefault(
+        @Param('accountId') accountId: string,
+        @Body() body: { key?: string; locale?: string },
+        @CurrentUser() user: UserAuthBackendDTO,
+    ): Promise<{ archived: number }> {
+        await this.assertAccess(accountId, user, 'EDIT');
+        return { archived: await this.service.useDefaultForSeller(accountId, body?.key, body?.locale) };
+    }
+
     /** Kendi şablonundan veya yayındaki bir platform metninden yeni taslak oluşturur. */
     @Post('templates/:id/copy')
     async copy(

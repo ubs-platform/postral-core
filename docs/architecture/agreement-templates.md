@@ -51,6 +51,11 @@ JWT).
     with a `reviewNote`; publishing clears the note.
 - **Effect:** because seller scope weighs most in resolution, a published
   seller text replaces the platform text for that seller's sales only.
+- **Default text:** a seller with no published text of their own uses the
+  platform text, including new accounts. Nothing is copied, so platform updates
+  reach these sellers. `POST use-default {key, locale}` archives the seller's
+  published texts of that key and language. It needs no review because the
+  platform text is already approved.
 
 ## Resolution
 
@@ -71,7 +76,8 @@ is at `/admin/agreement-templates` in lotus-web's `postral-core` app.
 `POST /agreement-template/render` (JWT) takes the sale's `items`,
 `customerAccountId`, `currency`, `saleMode` and the optional context
 (`locale`, default `tr-tr`; `paymentChannelId`; `variationLabels`). The caller
-must own the customer account, and external accounts are rejected, because the
+must own the customer account (admins excepted, e.g. for the sale
+simulation), and external accounts are rejected, because the
 filled texts contain the buyer's personal data. `AgreementRenderService`:
 
 - calculates the totals with the same order calculation as payment init;

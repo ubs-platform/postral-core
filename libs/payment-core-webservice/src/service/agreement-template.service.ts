@@ -325,6 +325,26 @@ export class AgreementTemplateService {
     }
 
     /**
+     * Satıcının bu metin türü ve dildeki yayında olan kendi metinlerini kaldırır; satışlarında
+     * yeniden platformun (yönetici onaylı) varsayılan metni kullanılır. Bu yüzden onay gerekmez.
+     */
+    async useDefaultForSeller(sellerAccountId: string, key: unknown, locale: unknown): Promise<number> {
+        const normalizedKey = typeof key === 'string' ? key.trim().toUpperCase() : '';
+        const normalizedLocale = (typeof locale === 'string' && locale.trim().toLowerCase()) || 'tr-tr';
+        if (!sellerAccountId || !KEY_PATTERN.test(normalizedKey) || !LOCALE_PATTERN.test(normalizedLocale)) {
+            throw new BadRequestException('AGREEMENT_TEMPLATE_KEY_REQUIRED');
+        }
+        const published = await this.repo.find({
+            where: { sellerAccountId, key: normalizedKey, locale: normalizedLocale, status: 'PUBLISHED' },
+        });
+        for (const template of published) {
+            template.status = 'ARCHIVED';
+        }
+        await this.repo.save(published);
+        return published.length;
+    }
+
+    /**
      * Satıcının kendi şablonundan veya yayındaki bir platform metninden, satıcının
      * hesabına ait yeni bir taslak oluşturur.
      */
