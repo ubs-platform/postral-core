@@ -28,7 +28,7 @@ services:
       - NX_SECRET_PW=${NX_SECRET_PW-secret}
       
   engine5:
-    image: hcangunduz/engine5:${ENGINE5_VERSION-0.0.16-alpha}
+    image: hcangunduz/engine5:${ENGINE5_VERSION-0.0.19-alpha}
     ports:
       - 3535:3535
     environment:
@@ -37,7 +37,7 @@ services:
       - REQUIRE_AUTH=${REQUIRE_AUTH-false}
 
   ubs-dev-monolith:
-    image: hcangunduz/ubs-mona-dev-monolith:${UBS_VERSION-10.0.0}
+    image: hcangunduz/ubs-mona-dev-monolith:${UBS_VERSION-10.0.1}
     ports:
       - ${UBS_PORT-3000}:${UBS_PORT-3000}
     environment:
