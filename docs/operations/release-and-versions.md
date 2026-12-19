@@ -26,7 +26,9 @@ with `node --test tools/publish-libs.test.js`.
 
 ## Multi-Architecture Images
 
-The deploy-version workflow publishes images for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`. `tools/release-app.sh` uses `DOCKER_PUSH_BY_PLATFORM=1` to publish platform-specific tags and caches; `tools/publish-all-manifests.sh` merges them into the canonical tag. Separate cache refs prevent concurrent builds from clobbering each other.
+Images are built by `docker buildx bake` from `docker-bake.hcl`, one target per app. `tools/release-apps.sh [app...]` drives it (`release-all-apps.sh` and `release-app.sh` are wrappers); `tools/releasable-apps.sh` is the single list of released apps. Only the Dockerfile's final stage depends on `APP_NAME`, so `npm ci`, the per-platform runtime install, and the build of every releasable app run once per platform and are shared by all targets. Keep `APP_NAME` out of the earlier stages: a declared `ARG` changes the cache key of every later `RUN`. All apps share one registry cache ref, `<first app>:buildcache`, written by one target.
+
+The deploy-version workflow publishes images for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`. With `DOCKER_PUSH_BY_PLATFORM=1`, `tools/release-apps.sh` publishes platform-specific tags and caches; `tools/publish-all-manifests.sh` merges them into the canonical tag. Separate cache refs prevent concurrent builds from clobbering each other.
 
 ## Docker Package Manifest
 

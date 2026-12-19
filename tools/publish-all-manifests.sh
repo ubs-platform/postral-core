@@ -3,14 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(dirname "${BASH_SOURCE[0]}")
 
-for APP_DIR in apps/*/; do
-    APP=$(basename "$APP_DIR")
-
-    if [ "$APP" = "testo" ]; then
-        echo "Skipping $APP"
-        continue
-    fi
-
+for APP in $("$SCRIPT_DIR/releasable-apps.sh"); do
     echo "Publishing manifest for $APP"
     "$SCRIPT_DIR/publish-app-manifest.sh" "$APP"
 done
