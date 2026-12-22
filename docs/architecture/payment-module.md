@@ -48,6 +48,7 @@ Without a session: `GET /payment/operation/:operationId/return`, because the cha
 - Creating, editing or deleting a query needs `OWNER` or `EDIT` on its account. An edit checks both the stored and the new account.
 - Postral admins see everything. Platform reports, `admin=true` searches and `report/reconstruct` are for them only.
 - A billed report cannot be reconstructed (409): the new report would be unbilled and its sales would be invoiced again.
+- An account can have one daily `SELLER` and one daily `PLATFORM_SELLER` query per currency (409 otherwise). Billing sums every daily query, so a second one would invoice the same sales twice.
 
 ### Returning from a channel payment page
 

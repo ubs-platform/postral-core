@@ -5,7 +5,7 @@ import { ReportQuery } from '@tk-postral/postral-entities';
 import { ReportQueryDTO, ReportQuerySearchDTO } from '@tk-postral/payment-common';
 import { BaseCrudService } from '@ubs-platform/crud-base';
 import { UserAuthBackendDTO } from '@ubs-platform/users-common';
-import { TypeormRepositoryWrap } from './base/typeorm-repository-wrap';
+import { ReportQueryRepositoryWrap } from './base/report-query-repository-wrap';
 import { ReportQueryMapper } from '../mapper/report-query.mapper';
 import { AuthUtilService } from './auth-util.service';
 
@@ -23,7 +23,7 @@ export class ReportQueryCrudService extends BaseCrudService<
         private readonly reportQueryMapper: ReportQueryMapper,
         private readonly authUtil: AuthUtilService
     ) {
-        super(new TypeormRepositoryWrap<ReportQuery, string>(repo));
+        super(new ReportQueryRepositoryWrap(repo));
     }
 
     getIdFieldNameFromInput(i: ReportQueryDTO): string {
