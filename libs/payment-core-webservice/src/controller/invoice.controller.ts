@@ -6,7 +6,6 @@ import {
     Delete,
     Param,
     Body,
-    UseInterceptors,
     UseGuards,
     Query,
     Res,
@@ -22,9 +21,9 @@ import {
 } from '@tk-postral/payment-common';
 import { MessagePattern } from '@nestjs/microservices';
 import { UserAuthBackendDTO } from '@ubs-platform/users-common';
-import { PaymentService } from '../service/payment.service';
 import { SellerPaymentOrderSearchService } from '../service/transaction-search.service';
 import {
+    ApiKeyAccess,
     CurrentUser,
     EntityOwnershipService,
     JwtAuthGuard,
@@ -57,7 +56,6 @@ export class InvoiceController {
     constructor(
         private readonly invoiceService: InvoiceService,
         private readonly transactionService: SellerPaymentOrderSearchService,
-        private readonly paymentService: PaymentService,
         private readonly paymentSearchService: SellerPaymentOrderSearchService,
         private readonly eoService: EntityOwnershipService,
         private readonly ublGeneratorService: UblGeneratorService,
@@ -84,24 +82,31 @@ export class InvoiceController {
 
     // Dosya yükleme işlemini farklı serviste yapacağım invoice id ile eşlenecek. O nedenle sadece metadata işlemleri burada olacak.
     @Post()
-    @UseInterceptors()
-    @UseGuards(JwtAuthGuard)
-    async create(@Body() createDto: InvoiceCreateDTO): Promise<InvoiceDTO> {
-
-        return this.invoiceService.create(createDto);
+    @ApiKeyAccess('postral.invoice:write')
+    async create(
+        @Body() createDto: InvoiceCreateDTO,
+        @CurrentUser() user: UserAuthBackendDTO,
+    ): Promise<InvoiceDTO> {
+        return this.invoiceService.create(createDto, user);
     }
 
     @Get(':id')
-    async findById(@Param('id') id: string): Promise<InvoiceDTO> {
-        return this.invoiceService.findById(id);
+    @ApiKeyAccess('postral.invoice:read')
+    async findById(
+        @Param('id') id: string,
+        @CurrentUser() user: UserAuthBackendDTO,
+    ): Promise<InvoiceDTO> {
+        return this.invoiceService.findByIdForUser(id, user);
     }
 
     @Put(':id')
+    @ApiKeyAccess('postral.invoice:write')
     async update(
         @Param('id') id: string,
         @Body() updateDto: InvoiceUpdateDTO,
+        @CurrentUser() user: UserAuthBackendDTO,
     ): Promise<InvoiceDTO> {
-        return this.invoiceService.update(id, updateDto);
+        return this.invoiceService.update(id, updateDto, user);
     }
 
     @Delete(':id')
@@ -111,15 +116,16 @@ export class InvoiceController {
     }
 
     @Get('')
+    @ApiKeyAccess('postral.invoice:read')
     async fetchAll(
         @Query() q: InvoiceSearchPaginationDTO,
         @CurrentUser() user: UserAuthBackendDTO,
     ): Promise<InvoiceDTO[]> {
-        return await this.invoiceService.findAll(q,user);
+        return await this.invoiceService.findAllForUser(q, user);
     }
 
     @Get('_search')
-    @UseGuards(JwtAuthGuard)
+    @ApiKeyAccess('postral.invoice:read')
     async search(
         @Query() q: InvoiceSearchPaginationDTO,
         @CurrentUser() user: UserAuthBackendDTO,
@@ -129,7 +135,7 @@ export class InvoiceController {
 
 
     @Get(':id/ubl')
-    @UseGuards(JwtAuthGuard)
+    @ApiKeyAccess('postral.invoice:read')
     async downloadUbl(
         @Param('id') id: string,
         @CurrentUser() user: UserAuthBackendDTO,
@@ -154,58 +160,30 @@ export class InvoiceController {
     }
 
     @Put(':id/finalize')
-    @UseGuards(JwtAuthGuard)
+    @ApiKeyAccess('postral.invoice:finalize')
     async finalize(@Param('id') id: string, @CurrentUser() user: UserAuthBackendDTO): Promise<InvoiceDTO> {
         return this.invoiceService.finalize(id, user);
     }
 
     @Post('/from-transaction/:sellerPaymentOrderId')
-    @UseGuards(JwtAuthGuard)
+    @ApiKeyAccess('postral.invoice:write')
     async createFromTransaction(
         @Param('sellerPaymentOrderId') sellerPaymentOrderId: string,
         // @Body() createDto: InvoiceCreateDTO,
         @CurrentUser() user: UserAuthBackendDTO,
     ): Promise<InvoiceDTO> {
-
-        const transaction = await this.transactionService.fetchById(
-            sellerPaymentOrderId,
-            user,
-        );
-        if (!transaction) {
-            throw new Error('Transaction not found');
-        }
-
-        await this.invoiceService.assertSellerIsOwner(user, transaction.targetAccountId);
-        // exec(`kdialog --msgbox "Creating invoice from transaction with id: ${sellerPaymentOrderId} for user: ${user.id}, paymentId: ${transaction.paymentId}" 10 50`);
-        const payment = await this.paymentService.findPaymentById(
-            transaction.paymentId,
-            true,
-        );
-        if (!payment) {
-            throw new Error('Payment not found');
-        }
-
-        return this.invoiceService.createFromTransaction(
-            transaction,
-        );
+        return this.invoiceService.createFromTransaction(sellerPaymentOrderId, user);
     }
 
 
     @Put(':id/extra-notes')
-    @UseGuards(JwtAuthGuard)
+    @ApiKeyAccess('postral.invoice:write')
     async updateExtraNotes(
         @Param('id') id: string,
         @Body('notes') notes: string,
         @CurrentUser() user: UserAuthBackendDTO,
     ): Promise<InvoiceDTO> {
-        const invoice = await this.invoiceService.findById(id);
-        if (!invoice) {
-            throw new Error('Invoice not found');
-        }
-        await this.invoiceService.assertSellerIsOwner(user, invoice.sellerInvoiceAccount?.realAccountId!);
-        invoice.notes = notes;
-        return this.invoiceService.update(id, { notes });
-        // return this.invoiceService.updateExtraNotes(id, notes);
+        return this.invoiceService.update(id, { notes }, user);
     }
 
     @MessagePattern('file-upload-POSTRAL_INVOICE')

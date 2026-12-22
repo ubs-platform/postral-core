@@ -2,12 +2,13 @@ import {
     Injectable,
     NotFoundException,
     BadRequestException,
+    ConflictException,
     Inject,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { ClientKafka } from '@nestjs/microservices';
-import { Invoice } from '@tk-postral/postral-entities';
+import { Invoice, SellerPaymentOrder } from '@tk-postral/postral-entities';
 import { InvoiceMapper } from '../mapper/invoice.mapper';
 import {
     InvoiceCreateDTO,
@@ -15,9 +16,6 @@ import {
     InvoiceSearchDTO,
     InvoiceSearchPaginationDTO,
     InvoiceUpdateDTO,
-    PaymentDTO,
-    PaymentFullDTO,
-    PaymentTransactionDTO,
 } from '@tk-postral/payment-common';
 import { UnauthorizedException } from '@nestjs/common';
 import * as fs from 'fs/promises';
@@ -43,7 +41,11 @@ export class InvoiceService {
         private readonly authUtilService: AuthUtilService,
     ) { }
 
-    async assertSellerIsOwner(user: UserAuthBackendDTO, accountId: string) {
+    async assertSellerIsOwner(user: UserAuthBackendDTO, accountId: string | undefined) {
+        if (!accountId) {
+            // Boş id ile sorgulamak, kullanıcının herhangi bir hesabıyla eşleşebilirdi.
+            throw new UnauthorizedException('Invoice has no seller account');
+        }
         const sellerIncludes = await lastValueFrom(
             this.eoService.hasOwnership({
                 entityGroup: PostralConstants.ENTITY_GROUP_POSTRAL,
@@ -78,32 +80,91 @@ export class InvoiceService {
     }
 
     /**
-     * Yeni fatura kaydı oluşturur
+     * Yeni fatura kaydı oluşturur. Taraflar istekten değil, siparişten alınır.
      */
-    async create(createDto: InvoiceCreateDTO): Promise<InvoiceDTO> {
-        // Eğer paymentId veya sellerPaymentOrderId belirtilmişse, en az biri olmalı
-        if (!createDto.paymentId && !createDto.sellerPaymentOrderId) {
-            throw new BadRequestException(
-                'PaymentId veya sellerPaymentOrderId belirtilmelidir',
-            );
+    async create(createDto: InvoiceCreateDTO, user: UserAuthBackendDTO): Promise<InvoiceDTO> {
+        if (!createDto?.sellerPaymentOrderId) {
+            throw new BadRequestException('sellerPaymentOrderId belirtilmelidir');
+        }
+        const { invoice, created } = await this.createDraft(createDto.sellerPaymentOrderId, user, createDto);
+        if (!created) {
+            throw new ConflictException('A draft invoice already exists for this order');
         }
 
-        const entity = this.invoiceMapper.toEntity(createDto);
-        const saved = await this.invoiceRepo.save(entity);
+        const sellerAccountId = await this.findSellerAccountId(createDto.sellerPaymentOrderId);
+        this.webhookDispatchService.send(sellerAccountId, 'INVOICE_UPLOADED', {
+            invoiceId: invoice.id,
+            accountId: sellerAccountId,
+        }).catch((err) => console.error('Webhook dispatch error (INVOICE_UPLOADED):', err));
 
-        if (saved.sellerPaymentOrderId) {
-            await this.emitInvoiceUpdatedEvent(saved.sellerPaymentOrderId);
+        return invoice;
+    }
+
+    /**
+     * Sipariş için taslak fatura oluşturur. Taslak zaten varsa onu döner; böylece isteği
+     * tekrarlayan bir istemci ikinci bir taslak oluşturmaz.
+     */
+    async createFromTransaction(sellerPaymentOrderId: string, user: UserAuthBackendDTO): Promise<InvoiceDTO> {
+        return (await this.createDraft(sellerPaymentOrderId, user)).invoice;
+    }
+
+    private async createDraft(
+        sellerPaymentOrderId: string,
+        user: UserAuthBackendDTO,
+        fields: Pick<InvoiceCreateDTO, 'invoiceNumber' | 'invoiceDate' | 'notes'> = {},
+    ): Promise<{ invoice: InvoiceDTO; created: boolean }> {
+        await this.assertSellerIsOwner(user, await this.findSellerAccountId(sellerPaymentOrderId));
+
+        const draft = await this.invoiceMapper.toEntityFromTransaction(sellerPaymentOrderId, user.id);
+        draft.invoiceNumber = fields.invoiceNumber ?? draft.invoiceNumber;
+        draft.invoiceDate = fields.invoiceDate ?? draft.invoiceDate;
+        draft.notes = fields.notes ?? draft.notes;
+
+        const result = await this.invoiceRepo.manager.transaction(async (manager) => {
+            const existing = await this.lockOrderInvoices(manager, sellerPaymentOrderId);
+            if (existing.some((invoice) => invoice.finalized)) {
+                throw new ConflictException('A finalized invoice already exists for this order');
+            }
+            if (existing.length) {
+                return { id: existing[0].id, created: false };
+            }
+            return { id: (await manager.save(draft)).id, created: true };
+        });
+
+        if (result.created) {
+            await this.emitInvoiceUpdatedEvent(sellerPaymentOrderId);
         }
+        return { invoice: await this.findById(result.id), created: result.created };
+    }
 
-        const sellerAccountId = saved.sellerSnapshotAccount?.realAccountId;
-        if (sellerAccountId) {
-            this.webhookDispatchService.send(sellerAccountId, 'INVOICE_UPLOADED', {
-                invoiceId: saved.id,
-                accountId: sellerAccountId,
-            }).catch((err) => console.error('Webhook dispatch error (INVOICE_UPLOADED):', err));
+    private async findSellerAccountId(sellerPaymentOrderId: string): Promise<string> {
+        const order = await this.invoiceRepo.manager.findOne(SellerPaymentOrder, {
+            where: { id: sellerPaymentOrderId },
+            loadEagerRelations: false,
+        });
+        if (!order) {
+            throw new NotFoundException('Transaction not found');
         }
+        return order.targetAccountId;
+    }
 
-        return this.invoiceMapper.toDto(saved);
+    /**
+     * Siparişi kilitleyip faturalarını (en eski önce) döner. Aynı siparişin eşzamanlı fatura
+     * işlemleri bu kilitte sıraya girer. Faturalar da kilitli okunur, çünkü normal okuma
+     * beklenen işlemin yazdıklarını göstermeyebilir.
+     */
+    private async lockOrderInvoices(manager: EntityManager, sellerPaymentOrderId: string): Promise<Invoice[]> {
+        await manager.findOne(SellerPaymentOrder, {
+            where: { id: sellerPaymentOrderId },
+            loadEagerRelations: false,
+            lock: { mode: 'pessimistic_write' },
+        });
+        return manager.find(Invoice, {
+            where: { sellerPaymentOrderId },
+            order: { createdAt: 'ASC' },
+            loadEagerRelations: false,
+            lock: { mode: 'pessimistic_write' },
+        });
     }
 
     /**
@@ -117,6 +178,30 @@ export class InvoiceService {
         }
 
         return this.invoiceMapper.toDto(invoice);
+    }
+
+    /**
+     * Kullanıcının görebildiği faturayı getirir: satıcı kendi faturalarını, müşteri yalnızca
+     * kesinleşmiş olanları, ADMIN hepsini görür.
+     */
+    async findByIdForUser(id: string, user: UserAuthBackendDTO): Promise<InvoiceDTO> {
+        const clauses = await this.whereClause({}, this.unlessAdmin(user));
+        const invoice = await this.invoiceRepo.findOne({
+            // Koşulun kendi `id`si (hiçbir kayda uymayan) istenen id'yi ezmeli, tersi değil.
+            where: clauses.map((clause) => ({ id, ...clause })),
+        });
+        if (!invoice) {
+            throw new NotFoundException(`Invoice with id ${id} not found`);
+        }
+        return this.invoiceMapper.toDto(invoice);
+    }
+
+    async findAllForUser(search: InvoiceSearchDTO, user: UserAuthBackendDTO): Promise<InvoiceDTO[]> {
+        return this.findAll(search, this.unlessAdmin(user));
+    }
+
+    private unlessAdmin(user: UserAuthBackendDTO): UserAuthBackendDTO | undefined {
+        return user.roles?.includes('ADMIN') ? undefined : user;
     }
 
     /**
@@ -143,12 +228,13 @@ export class InvoiceService {
         return invoices.map((inv) => this.invoiceMapper.toDto(inv));
     }
 
-    async update(id: string, updateDto: InvoiceUpdateDTO): Promise<InvoiceDTO> {
+    async update(id: string, updateDto: InvoiceUpdateDTO, user: UserAuthBackendDTO): Promise<InvoiceDTO> {
         const invoice = await this.invoiceRepo.findOne({ where: { id } });
 
         if (!invoice) {
             throw new NotFoundException(`Invoice with id ${id} not found`);
         }
+        await this.assertSellerIsOwner(user, invoice.sellerSnapshotAccount?.realAccountId);
         if (invoice.finalized) {
             throw new BadRequestException('Cannot update a finalized invoice');
         }
@@ -182,10 +268,10 @@ export class InvoiceService {
             throw new BadRequestException('Invoice id must be provided');
         }
         const invoice = await this.invoiceRepo.findOne({ where: { id } });
-        await this.assertSellerIsOwner(user, invoice?.sellerSnapshotAccount?.realAccountId!);
         if (!invoice) {
             throw new NotFoundException(`Invoice with id ${id} not found`);
         }
+        await this.assertSellerIsOwner(user, invoice.sellerSnapshotAccount?.realAccountId);
         if (invoice.finalized) {
             throw new BadRequestException('Kesinleştirilmiş fatura silinemez');
         }
@@ -246,18 +332,18 @@ export class InvoiceService {
         ).map((p) => this.invoiceMapper.toDto(p));
     }
 
-    async whereClause(search: InvoiceSearchDTO, user?: UserAuthBackendDTO): Promise<any> {
+    async whereClause(search: InvoiceSearchDTO, user?: UserAuthBackendDTO): Promise<any[]> {
         const orClauses: any[] = [{}];
         const where: any = {};
         const accountIds: string[] = [];
 
         if (user) {
-            const sellerAccountIds = await this.authUtilService.fetchUserAccountIds(user.id, [[Capability.OWNER], [Capability.EDIT, Capability.VIEW]]);
+            const sellerAccountIds = await this.authUtilService.fetchUserAccountIds(user.id, [[Capability.OWNER], [Capability.EDIT]]);
 
             accountIds.push(...sellerAccountIds);
             if (accountIds.length === 0) {
                 // Kullanıcının erişebileceği hiçbir hesap yoksa, boş result döndürelim.
-                return { id: null }; // Hiçbir kayda uymayacak bir koşul ekliyoruz.
+                return [{ id: In([]) }]; // Hiçbir kayda uymaz. TypeORM `null` koşulunu yok saydığı için null kullanılamaz.
             }
             orClauses.splice(0, 1, {
                 sellerSnapshotAccount: {
@@ -295,68 +381,39 @@ export class InvoiceService {
         });
     }
 
-    finalize(id: string, user: UserAuthBackendDTO): InvoiceDTO | PromiseLike<InvoiceDTO> {
-        return this.invoiceRepo.manager.transaction(
-            async (transactionalEntityManager) => {
-                const invoice = await transactionalEntityManager.findOne(
-                    Invoice,
-                    { where: { id } },
-                );
-
-                if (!invoice) {
-                    throw new NotFoundException(
-                        `Invoice with id ${id} not found`,
-                    );
-                }
-
-
-                // Fatura zaten finalize edilmişse tekrar finalize etmeye gerek yok
-                if (invoice.finalized) {
-                    return this.invoiceMapper.toDto(invoice);
-                }
-
-                await this.assertSellerIsOwner(
-                    user,
-                    invoice.sellerSnapshotAccount?.realAccountId!,
-                );
-
-                // Faturayı finalize et
-                invoice.finalized = true;
-                const updatedInvoice =
-                    await transactionalEntityManager.save(invoice);
-
-                if (updatedInvoice.sellerPaymentOrderId) {
-                    // Veritabanı transaction işlemi tamamlandıktan sonra emit etmek daha garantilidir ama
-                    // TypeORM transaction callback içinde await olduğu için manager commit olana kadar bekleyecektir.
-                    // Microservice emit, manager.save'den sonra yapılabilir.
-                    this.emitInvoiceUpdatedEvent(updatedInvoice.sellerPaymentOrderId);
-                }
-
-                const sellerAccountId = invoice.sellerSnapshotAccount?.realAccountId;
-                if (sellerAccountId) {
-                    this.webhookDispatchService.send(sellerAccountId, 'INVOICE_FINALIZED', {
-                        invoiceId: updatedInvoice.id,
-                        accountId: sellerAccountId,
-                    }).catch((err) => console.error('Webhook dispatch error (INVOICE_FINALIZED):', err));
-                }
-
-                return this.invoiceMapper.toDto(updatedInvoice);
-            },
-        );
-    }
-
-    async createFromTransaction(
-        transaction: PaymentTransactionDTO,
-    ): Promise<InvoiceDTO | PromiseLike<InvoiceDTO>> {
-        const entity = await this.invoiceMapper.toEntityFromTransaction(
-            transaction.id!,
-        );
-        const saved = await this.invoiceRepo.save(entity);
-
-        if (saved.sellerPaymentOrderId) {
-            await this.emitInvoiceUpdatedEvent(saved.sellerPaymentOrderId);
+    async finalize(id: string, user: UserAuthBackendDTO): Promise<InvoiceDTO> {
+        const invoice = await this.invoiceRepo.findOne({ where: { id } });
+        if (!invoice) {
+            throw new NotFoundException(`Invoice with id ${id} not found`);
         }
+        const sellerAccountId = invoice.sellerSnapshotAccount?.realAccountId;
+        await this.assertSellerIsOwner(user, sellerAccountId);
 
-        return this.invoiceMapper.toDto(saved);
+        const sellerPaymentOrderId = invoice.sellerPaymentOrderId;
+        const changed = await this.invoiceRepo.manager.transaction(async (manager) => {
+            const finalized = sellerPaymentOrderId
+                ? (await this.lockOrderInvoices(manager, sellerPaymentOrderId)).filter((other) => other.finalized)
+                : [];
+            if (finalized.some((other) => other.id === id)) {
+                return false;
+            }
+            if (finalized.length) {
+                throw new ConflictException('A finalized invoice already exists for this order');
+            }
+            const result = await manager.update(Invoice, { id, finalized: false }, { finalized: true });
+            return !!result.affected;
+        });
+
+        // Event ve webhook commit sonrasında gönderilir; aksi halde alıcılar eski durumu okuyabilir.
+        if (changed) {
+            if (sellerPaymentOrderId) {
+                await this.emitInvoiceUpdatedEvent(sellerPaymentOrderId);
+            }
+            this.webhookDispatchService.send(sellerAccountId!, 'INVOICE_FINALIZED', {
+                invoiceId: id,
+                accountId: sellerAccountId!,
+            }).catch((err) => console.error('Webhook dispatch error (INVOICE_FINALIZED):', err));
+        }
+        return this.findById(id);
     }
 }
