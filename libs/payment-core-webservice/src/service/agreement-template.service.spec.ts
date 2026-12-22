@@ -4,6 +4,7 @@ import {
     findAgreementTemplatePlaceholders,
     findUnknownAgreementTemplatePlaceholders,
 } from '@tk-postral/payment-common';
+import { In, IsNull, Not } from 'typeorm';
 import { AgreementTemplateMapper } from '../mapper/agreement-template.mapper';
 import {
     AgreementTemplateService,
@@ -11,6 +12,7 @@ import {
     agreementTemplateSpecificity,
     normalizeAgreementTemplateInput,
 } from './agreement-template.service';
+import { TypeormSearchUtil } from './base/typeorm-search-util';
 
 function template(overrides: Partial<AgreementTemplate> = {}): AgreementTemplate {
     return Object.assign(new AgreementTemplate(), {
@@ -162,7 +164,98 @@ describe('AgreementTemplateService', () => {
         expect(updated).toMatchObject({ status: 'DRAFT', version: null, content: 'yeni' });
     });
 
+    describe('admin access to seller texts', () => {
+        it('hides seller drafts until they are submitted', async () => {
+            const draft = template({ sellerAccountId: 'seller' });
+            rows = [draft];
+            await expect(service.getById('draft')).rejects.toThrow(NotFoundException);
+            await expect(service.updateDraft('draft', template())).rejects.toThrow(NotFoundException);
+            await expect(service.removeDraft('draft')).rejects.toThrow(NotFoundException);
+            await expect(service.publish('draft')).rejects.toThrow(NotFoundException);
+            expect(draft.status).toBe('DRAFT');
+
+            draft.status = 'IN_REVIEW';
+            await expect(service.getById('draft')).resolves.toMatchObject({ id: 'draft' });
+        });
+
+        it('lets admins write platform texts only', async () => {
+            await expect(service.createDraft(template({ sellerAccountId: 'seller' }))).rejects.toThrow(BadRequestException);
+            rows = [template({ sellerAccountId: 'seller', status: 'PUBLISHED', version: 1 })];
+            await expect(service.copyToDraft('draft')).rejects.toThrow(ConflictException);
+        });
+
+        it('filters seller drafts out of the admin search but not the seller search', async () => {
+            const search = jest.spyOn(TypeormSearchUtil, 'modelSearch')
+                .mockResolvedValue({ map: () => ({ content: [] }) } as never);
+            const filters = () => search.mock.calls[search.mock.calls.length - 1].slice(5);
+
+            await service.search({ key: 'distance_sales' });
+            expect(filters()).toEqual([
+                { key: 'DISTANCE_SALES', status: Not('DRAFT') },
+                { key: 'DISTANCE_SALES', status: 'DRAFT', sellerAccountId: IsNull() },
+            ]);
+            await service.search({ status: 'DRAFT', sellerAccountId: 'seller' });
+            expect(filters()).toEqual([{ status: 'DRAFT', sellerAccountId: In([]) }]);
+            await service.search({ status: 'IN_REVIEW' });
+            expect(filters()).toEqual([{ status: 'IN_REVIEW' }]);
+            await service.searchForSeller('seller', { sellerAccountId: 'other' });
+            expect(filters()).toEqual([{ sellerAccountId: 'seller' }]);
+            search.mockRestore();
+        });
+    });
+
+    describe('submitting a text identical to the platform text', () => {
+        const platform = (overrides: Partial<AgreementTemplate> = {}) =>
+            template({ id: 'platform', status: 'PUBLISHED', version: 1, content: 'Bir\nİki', ...overrides });
+        const draft = (overrides: Partial<AgreementTemplate> = {}) =>
+            template({ sellerAccountId: 'seller', content: 'Bir\r\nİki\n', ...overrides });
+        const own = (overrides: Partial<AgreementTemplate> = {}) =>
+            template({ id: 'own', sellerAccountId: 'seller', status: 'PUBLISHED', version: 1, content: 'eski', ...overrides });
+        const lotus = { entityGroup: 'LOTUS_QB', entityName: 'QUESTION_BOOK' };
+
+        it('returns to the platform text without review', async () => {
+            const previous = own();
+            rows = [draft(), platform(), previous];
+            await expect(service.submitForReview('seller', 'draft'))
+                .resolves.toMatchObject({ status: 'ARCHIVED', version: null });
+            expect(previous.status).toBe('ARCHIVED');
+            expect(rows[1].status).toBe('PUBLISHED');
+        });
+
+        it('accepts a platform text with a narrower scope', async () => {
+            rows = [draft(), platform(lotus)];
+            await expect(service.submitForReview('seller', 'draft')).resolves.toMatchObject({ status: 'ARCHIVED' });
+        });
+
+        it.each([
+            ['the content differs', [platform({ content: 'Bir\nÜç' })]],
+            ['the title differs', [platform({ title: 'Başka' })]],
+            ['only another seller has the same text', [platform({ sellerAccountId: 'other' })]],
+            ['a wider text of the seller would be removed', [platform(lotus), own()]],
+        ])('still needs review when %s', async (_, others) => {
+            rows = [draft(), ...others];
+            await expect(service.submitForReview('seller', 'draft')).resolves.toMatchObject({ status: 'IN_REVIEW' });
+            expect(others.every((row) => row.status === 'PUBLISHED')).toBe(true);
+        });
+
+        it('still needs review when the platform text is wider, or stays shadowed', async () => {
+            rows = [draft(lotus), platform()];
+            await expect(service.submitForReview('seller', 'draft')).resolves.toMatchObject({ status: 'IN_REVIEW' });
+            rows = [draft(lotus), platform(lotus), own()];
+            await expect(service.submitForReview('seller', 'draft')).resolves.toMatchObject({ status: 'IN_REVIEW' });
+        });
+    });
+
     describe('seller texts', () => {
+        it('ignores a product scope typed by the seller and keeps the scope of a copied text', async () => {
+            await expect(service.createSellerDraft('seller', {
+                ...template(), entityGroup: 'qwe', entityName: 'qwe',
+            })).resolves.toMatchObject({ entityGroup: null, entityName: null });
+            rows = [template({ sellerAccountId: 'seller', entityGroup: 'LOTUS_QB' })];
+            await expect(service.updateSellerDraft('seller', 'draft', { ...template(), entityGroup: 'qwe' }))
+                .resolves.toMatchObject({ entityGroup: 'LOTUS_QB', entityName: null });
+        });
+
         it('forces the seller account and limits open templates', async () => {
             const created = await service.createSellerDraft('seller', {
                 ...template(), sellerAccountId: 'someone-else', status: 'PUBLISHED',

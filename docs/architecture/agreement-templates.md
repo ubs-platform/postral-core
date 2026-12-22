@@ -46,9 +46,22 @@ JWT).
     placeholders are rejected at this step.
   - While in review, a text cannot be edited. The seller can `withdraw` it
     back to `DRAFT`.
-  - An admin publishes it (`publish` accepts `DRAFT` and `IN_REVIEW`) or
-    sends it back with `POST :id/reject {note}`. That returns it to `DRAFT`
-    with a `reviewNote`; publishing clears the note.
+  - An admin publishes it or sends it back with `POST :id/reject {note}`. That
+    returns it to `DRAFT` with a `reviewNote`; publishing clears the note.
+  - Seller drafts are hidden from the admin routes: `_search` omits them, and
+    `GET`, `PUT`, `DELETE` and `publish` return 404 until the seller submits.
+  - Admins write platform texts only. Creating a text with `sellerAccountId`
+    returns 400, and copying a seller text returns 409.
+- **Same as the platform text:** `submit` skips review when title and content
+  equal a published platform text of the same key and language (only line-ending
+  and leading/trailing whitespace differences are ignored). The platform text's
+  product scope must be the draft's scope or inside it. The draft is archived
+  without being published, the seller's published text in that same scope is
+  archived too, and `submit` returns status `ARCHIVED`. The seller then follows
+  the platform text, including later updates. Normal review applies if another
+  published text of the seller would still override the platform text.
+- **Product scope:** sellers cannot choose `entityGroup`/`entityName`. New texts
+  apply to all products and copies keep the scope of their source.
 - **Effect:** because seller scope weighs most in resolution, a published
   seller text replaces the platform text for that seller's sales only.
 - **Default text:** a seller with no published text of their own uses the
