@@ -57,7 +57,8 @@ export class ItemController extends BaseCrudController<
         @Param('priceId') priceId: string,
         @CurrentUser() user?: UserAuthBackendDTO,
     ): Promise<void> {
-        // await this.checkUser('REMOVE', user, { id: priceId }, undefined);
+        // Fiyat silmek ürünü silmek değil, düzenlemektir.
+        await this.assertCanAccessItem('EDIT', itemId, user);
         await this.pricesService.deletePrice(itemId, priceId);
     }
 
@@ -96,9 +97,8 @@ export class ItemController extends BaseCrudController<
         @Body() body: ItemPriceDTO,
         @CurrentUser() user?: UserAuthBackendDTO,
     ): Promise<ItemPriceDTO> {
+        await this.assertCanAccessItem('EDIT', id, user);
         body.itemId = id;
-
-        // await this.checkUser('ADD', user, { id }, body);
         const createdPrice = await this.pricesService.setDefaultPrice(body);
         return createdPrice;
     }
@@ -109,43 +109,57 @@ export class ItemController extends BaseCrudController<
         queriesAndPaths: Optional<{ [key: string]: any }>,
         body: Optional<ItemDTO | ItemEditDTO | ItemAddDTO>,
     ): Promise<void> {
+        if (operation === 'REMOVE' || operation === 'GETID') {
+            return await this.assertCanAccessItem(operation, queriesAndPaths?.id, user);
+        }
 
-        // ITEM yerine ACCOUNT kontrolü yapılacak, çünkü çok fazla item olduğu zaman ownership kontrolü aşırı zorlaşacak.
-        // if (!accountId) {
-        //     throw new UnauthorizedException('Account ID is required for ownership check');
-        // }
-        if (operation === "ADD" || operation === "EDIT") {
+        if (operation === 'ADD' || operation === 'EDIT') {
             const accountId = body?.sellerAccountId;
-            if (!accountId ) {
+            if (!accountId) {
                 throw new UnauthorizedException('Account ID is required for ownership check');
             }
-            return await this.authutil.checkUserEntityOwnership(
-                operation,
-                user,
-                queriesAndPaths,
-                { id: accountId },
-                PostralConstants.ENTITY_NAME_ACCOUNT,
-                'Account',
-            );
+            if (operation === 'EDIT') {
+                // İstekteki satıcı değiştirilebilir; yetki, ürünün kayıtlı satıcısından gelir.
+                await this.assertCanAccessItem('EDIT', body.id, user);
+            }
+            // Ürünün yazılacağı hesap için de yetki gerekir.
+            await this.assertCanAccessAccount(operation, accountId, user);
         }
+    }
 
-        if (operation === "REMOVE" || operation === "GETID") {
-            const item = await this.service.fetchOne(queriesAndPaths?.id, user!);
-            // exec("kdialog --msgbox \"checkUser called with item : " + JSON.stringify(item) + "\"");
-            const accountId = item?.sellerAccountId;
-            // if (accountId == null) {
-            //     throw new UnauthorizedException('Account ID is required for ownership check');
-            // }
-            // Patlamamızın nedeni queriesAndPaths'teki idyi alması... Buraya da refactor gerkeiyor ama üşeniyorum şu an...
-            return await this.authutil.checkUserEntityOwnership(
-                operation,
-                user,
-                { id: accountId },
-                { id: accountId },
-                PostralConstants.ENTITY_NAME_ACCOUNT,
-                'Account',
-            );
+    /** Yetkiyi, ürünün veritabanında kayıtlı satıcı hesabı üzerinden kontrol eder. */
+    private async assertCanAccessItem(
+        operation: 'EDIT' | 'REMOVE' | 'GETID',
+        itemId: string,
+        user: Optional<UserAuthBackendDTO>,
+    ): Promise<void> {
+        const item = itemId ? await this.service.repo.findOneBy({ id: itemId }) : null;
+        if (!item) {
+            throw new NotFoundException(`Item with id ${itemId} not found`);
         }
+        if (item.sellerAccountId) {
+            return await this.assertCanAccessAccount(operation, item.sellerAccountId, user);
+        }
+        // Satıcısı olmayan ürünün sahibi yoktur: herkes okuyabilir, yalnızca ADMIN değiştirebilir.
+        if (operation !== 'GETID' && !user?.roles?.includes('ADMIN')) {
+            throw new UnauthorizedException('Only admins can change items without a seller account');
+        }
+    }
+
+    // ITEM yerine ACCOUNT kontrolü yapılır, çünkü çok fazla item olduğunda ownership kontrolü zorlaşır.
+    private async assertCanAccessAccount(
+        operation: 'ADD' | 'EDIT' | 'REMOVE' | 'GETID',
+        accountId: string,
+        user: Optional<UserAuthBackendDTO>,
+    ): Promise<void> {
+        await this.authutil.checkUserEntityOwnership(
+            operation,
+            user,
+            { id: accountId },
+            { id: accountId },
+            PostralConstants.ENTITY_NAME_ACCOUNT,
+            'Account',
+        );
     }
 
     async manipulateSearch(
