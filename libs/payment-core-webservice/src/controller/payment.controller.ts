@@ -225,7 +225,7 @@ export class PaymentController {
         return await this.ps.cancelPayment(id);
     }
 
-    /** `sellerAccountId`nin bu ödemede taraf olduğunu servis kontrol eder. */
+    /** `sellerAccountId`nin faturayı kesen hesap olduğunu servis kontrol eder. */
     @Post('/:id/confirm')
     @UseGuards(JwtAuthGuard)
     public async confirmOpenPayment(
@@ -236,12 +236,7 @@ export class PaymentController {
         if (!body?.sellerAccountId) {
             throw new BadRequestException('sellerAccountId is required');
         }
-        if (!isPostralAdmin(user)) {
-            await this.authUtil.checkUserEntityOwnership(
-                'EDIT', user, undefined, { id: body.sellerAccountId },
-                PostralConstants.ENTITY_NAME_ACCOUNT, 'account',
-            );
-        }
+        await this.access.assertCanConfirm(body.sellerAccountId, user);
         return await this.ps.confirmOpenPayment(id, body.sellerAccountId);
     }
 

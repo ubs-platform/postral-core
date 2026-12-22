@@ -53,7 +53,7 @@ export class ReportQueryCrudService extends BaseCrudService<
         const where: any = {}
         if (_u && s?.admin !== "true") {
             const accountIds = await this.authUtil.fetchUserAccountIds(_u?.id);
-            where.ownerAccountId = accountIds.length > 0 ? In(accountIds) : null; // if user has no accounts, set to null to return empty result
+            where.ownerAccountId = In(accountIds); // boş liste hiçbir kayıtla eşleşmez; null ise TypeORM tarafından yok sayılır
             where.reportType = "SELLER"; // non-admin users can only see SELLER report queries
         } else if (s?.admin === "true") {
             // Admin için queryler platform ile ilgili olanlar gelsin

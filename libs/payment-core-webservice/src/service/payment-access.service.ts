@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { UserAuthBackendDTO } from '@ubs-platform/users-common';
+import { Capability, UserAuthBackendDTO } from '@ubs-platform/users-common';
 import { isPostralAdmin } from './agreement-render.service';
 import { AuthUtilService } from './auth-util.service';
 import { PaymentCommonService } from './payment-common.service';
@@ -44,6 +44,17 @@ export class PaymentAccessService {
         const { onlySellerAccountIds } = await this.assertCanView(paymentId, user);
         if (onlySellerAccountIds) {
             throw new ForbiddenException('Only the customer can start or cancel this payment');
+        }
+    }
+
+    /**
+     * Açık ödemeyi faturayı kesen hesabın düzenleyebilen üyeleri onaylar; yöneticiye istisna yoktur.
+     * hasOwnership ADMIN rolünü otomatik geçirdiği için üyelik hesap listesinden kontrol edilir.
+     */
+    async assertCanConfirm(sellerAccountId: string, user: UserAuthBackendDTO): Promise<void> {
+        const editable = await this.authUtil.fetchUserAccountIds(user.id, [[Capability.OWNER], [Capability.EDIT]]);
+        if (!editable.includes(sellerAccountId)) {
+            throw new ForbiddenException('Only the account issuing the invoice can confirm this payment');
         }
     }
 

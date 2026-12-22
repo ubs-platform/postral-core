@@ -1,3 +1,4 @@
+import { Capability } from '@ubs-platform/users-common';
 import { PaymentAccessService } from './payment-access.service';
 
 describe('PaymentAccessService', () => {
@@ -23,6 +24,16 @@ describe('PaymentAccessService', () => {
         expect(service.visibleItems(payment.items, await service.assertCanView('p', user)))
             .toEqual([{ sellerAccountId: 's1' }]);
         await expect(service.assertCanPay('p', user)).rejects.toThrow('Only the customer');
+    });
+
+    it('lets only editors of the invoicing account confirm, with no exception for admins', async () => {
+        const fetchUserAccountIds = jest.fn().mockResolvedValue(['issuer']);
+        const service = new PaymentAccessService({} as any, { fetchUserAccountIds } as any);
+        const admin = { id: 'a', roles: ['ADMIN', 'POSTRAL-ADMIN'] } as any;
+        await expect(service.assertCanConfirm('issuer', user)).resolves.toBeUndefined();
+        await expect(service.assertCanConfirm('other', user)).rejects.toThrow('issuing the invoice');
+        await expect(service.assertCanConfirm('other', admin)).rejects.toThrow('issuing the invoice');
+        expect(fetchUserAccountIds).toHaveBeenCalledWith('u', [[Capability.OWNER], [Capability.EDIT]]);
     });
 
     it('hides the payment from everyone else', async () => {

@@ -42,6 +42,7 @@ import { PaymentItemSearchController } from './controller/payment-item.search.co
 import { PaymentItemSearchService } from './service/payment-item-search.service';
 import { InvoiceController } from './controller/invoice.controller';
 import { PaymentAccessService } from './service/payment-access.service';
+import { ReportAccessService } from './service/report-access.service';
 import { InvoiceService } from './service/invoice.service';
 import { InvoiceMapper } from './mapper/invoice.mapper';
 import { InvoiceAddressMapper } from './mapper/invoice-address.mapper';
@@ -130,6 +131,7 @@ import { NonProductionGuard } from './guard/non-production.guard';
         PaymentItemSearchService,
         InvoiceService,
         PaymentAccessService,
+        ReportAccessService,
         InvoiceMapper,
         InvoiceAddressMapper,
         InvoiceAccountMapper,

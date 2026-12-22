@@ -1,15 +1,15 @@
 import { firstValueFrom, Subject } from 'rxjs';
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
 import { PaymentController } from './payment.controller';
 
 describe('PaymentController access', () => {
     const user = { id: 'u', roles: [] } as any;
     let ps: any;
-    let authUtil: any;
+    let denied: jest.Mock;
     let controller: PaymentController;
 
     beforeEach(() => {
-        const denied = jest.fn().mockRejectedValue(new ForbiddenException('denied'));
+        denied = jest.fn().mockRejectedValue(new ForbiddenException('denied'));
         ps = {
             failPaymentIfSetFailFieldTrue: jest.fn(),
             startPaymentOperation: jest.fn(),
@@ -21,10 +21,9 @@ describe('PaymentController access', () => {
             findTaxes: jest.fn(),
             paymentStream: new Subject(),
         };
-        authUtil = { checkUserEntityOwnership: jest.fn().mockRejectedValue(new UnauthorizedException('not owner')) };
         controller = new PaymentController(
-            ps, {} as any, {} as any, {} as any, {} as any, authUtil,
-            { assertCanPay: denied, assertCanView: denied } as any,
+            ps, {} as any, {} as any, {} as any, {} as any, {} as any,
+            { assertCanPay: denied, assertCanView: denied, assertCanConfirm: denied } as any,
         );
     });
 
@@ -46,10 +45,10 @@ describe('PaymentController access', () => {
         }
     });
 
-    it('confirms an open payment only for an account the user can edit', async () => {
+    it('does not confirm an open payment without access to the account', async () => {
         await expect(controller.confirmOpenPayment({ id: 'p' }, {} as any, user)).rejects.toThrow('required');
-        await expect(controller.confirmOpenPayment({ id: 'p' }, { sellerAccountId: 's' }, user)).rejects.toThrow('not owner');
-        expect(authUtil.checkUserEntityOwnership.mock.calls[0].slice(0, 4)).toEqual(['EDIT', user, undefined, { id: 's' }]);
+        await expect(controller.confirmOpenPayment({ id: 'p' }, { sellerAccountId: 's' }, user)).rejects.toThrow('denied');
+        expect(denied).toHaveBeenCalledWith('s', user);
         expect(ps.confirmOpenPayment).not.toHaveBeenCalled();
     });
 
