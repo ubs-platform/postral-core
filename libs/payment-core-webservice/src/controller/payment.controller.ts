@@ -23,7 +23,7 @@ import {
 import { AccountService } from '../service/account.service';
 import { PaymentCaptureInfoDTO } from '@tk-postral/payment-common/dto/capture-info.dto';
 import { EventPattern, MessagePattern } from '@nestjs/microservices';
-import { filter } from 'rxjs';
+import { filter, map } from 'rxjs';
 import { PaymentChannelConfigService } from '../service/payment-channel-config.service';
 import { exec } from 'child_process';
 import { CurrentUser, JwtAuthGuard } from '@ubs-platform/users-microservice-helper';
@@ -31,6 +31,7 @@ import { UserAuthBackendDTO } from '@ubs-platform/users-common';
 import { ExternalPlatformPaymentService } from '../service/external-platform-payment.service';
 import { AgreementRenderService, isPostralAdmin } from '../service/agreement-render.service';
 import { AuthUtilService } from '../service/auth-util.service';
+import { PaymentAccessService } from '../service/payment-access.service';
 import { PostralConstants } from '../util/consts';
 import { FastifyReply, FastifyRequest } from 'fastify';
 
@@ -45,6 +46,7 @@ export class PaymentController {
         private externalPlatformPayments: ExternalPlatformPaymentService,
         private agreementRender: AgreementRenderService,
         private authUtil: AuthUtilService,
+        private access: PaymentAccessService,
     ) { }
 
     /**
@@ -80,11 +82,15 @@ export class PaymentController {
     }
 
     @Post('/:id/operation/start')
+    @UseGuards(JwtAuthGuard)
     public async startOperation(
         @Param() { id }: { id: string },
         @Body() captureInfo: PaymentCaptureInfoDTO,
         @Req() request: FastifyRequest,
+        @CurrentUser() user: UserAuthBackendDTO,
     ) {
+        // try dışında: yetkisiz bir istek ödemeyi FAILED yapmamalı.
+        await this.access.assertCanPay(id, user);
         let error: any = null;
         try {
             const isProduction = process.env.NODE_ENV === 'production';
@@ -143,20 +149,36 @@ export class PaymentController {
     }
 
     @Post('/:id/operation/check')
-    public async checkOperation(@Param() { id }: { id: string }) {
+    @UseGuards(JwtAuthGuard)
+    public async checkOperation(
+        @Param() { id }: { id: string },
+        @CurrentUser() user: UserAuthBackendDTO,
+    ) {
+        await this.access.assertCanView(id, user);
         // exec(`kdialog --msg "Checking payment operation for payment ${id}"`);
         return await this.ps.updatePaymentByOperationStatuses(id);
         //   return await this.ps.generateTransactions(id, captureInfo);
     }
 
     @Get('/:id')
-    public async fetchPaymentInformation(@Param() { id }: { id: string }) {
+    @UseGuards(JwtAuthGuard)
+    public async fetchPaymentInformation(
+        @Param() { id }: { id: string },
+        @CurrentUser() user: UserAuthBackendDTO,
+    ) {
+        await this.access.assertCanView(id, user);
         return (await this.ps.findPaymentById(id, false)) as PaymentDTO;
     }
 
     @Get('/:id/full')
-    public async fetchPaymentFull(@Param() { id }: { id: string }) {
-        return (await this.ps.findPaymentById(id, true)) as PaymentFullDTO;
+    @UseGuards(JwtAuthGuard)
+    public async fetchPaymentFull(
+        @Param() { id }: { id: string },
+        @CurrentUser() user: UserAuthBackendDTO,
+    ): Promise<PaymentFullDTO> {
+        const access = await this.access.assertCanView(id, user);
+        const payment = await this.ps.findPaymentById(id, true);
+        return { ...payment, items: this.access.visibleItems(payment.items, access) };
     }
 
     /** Alıcının ödeme öncesinde onayladığı metinlerin kopyaları (alıcı, satıcı veya admin). */
@@ -174,35 +196,65 @@ export class PaymentController {
     }
 
     @Get('/:id/item')
-    public async fetchItems(@Param() { id }: { id: string }) {
-        return await this.ps.findItems(id);
+    @UseGuards(JwtAuthGuard)
+    public async fetchItems(
+        @Param() { id }: { id: string },
+        @CurrentUser() user: UserAuthBackendDTO,
+    ) {
+        const access = await this.access.assertCanView(id, user);
+        return this.access.visibleItems(await this.ps.findItems(id), access);
     }
 
     @Get('/:id/tax')
-    public async fetchTaxes(@Param() { id }: { id: string }) {
+    @UseGuards(JwtAuthGuard)
+    public async fetchTaxes(
+        @Param() { id }: { id: string },
+        @CurrentUser() user: UserAuthBackendDTO,
+    ) {
+        await this.access.assertCanView(id, user);
         return await this.ps.findTaxes(id);
     }
 
     @Delete('/:id')
-    public async cancelPayment(@Param() { id }: { id: string }) {
-        const payment = await this.ps.findPaymentById(id);
-        if (!payment) {
-            throw new NotFoundException(`Payment with id ${id} not found`);
-        }
+    @UseGuards(JwtAuthGuard)
+    public async cancelPayment(
+        @Param() { id }: { id: string },
+        @CurrentUser() user: UserAuthBackendDTO,
+    ) {
+        await this.access.assertCanPay(id, user);
         return await this.ps.cancelPayment(id);
     }
 
+    /** `sellerAccountId`nin bu ödemede taraf olduğunu servis kontrol eder. */
     @Post('/:id/confirm')
+    @UseGuards(JwtAuthGuard)
     public async confirmOpenPayment(
         @Param() { id }: { id: string },
         @Body() body: { sellerAccountId: string },
+        @CurrentUser() user: UserAuthBackendDTO,
     ) {
+        if (!body?.sellerAccountId) {
+            throw new BadRequestException('sellerAccountId is required');
+        }
+        if (!isPostralAdmin(user)) {
+            await this.authUtil.checkUserEntityOwnership(
+                'EDIT', user, undefined, { id: body.sellerAccountId },
+                PostralConstants.ENTITY_NAME_ACCOUNT, 'account',
+            );
+        }
         return await this.ps.confirmOpenPayment(id, body.sellerAccountId);
     }
 
+    /**
+     * Tarayıcının EventSource'u token gönderemediği için giriş istemez; bu yüzden yalnızca
+     * "ödeme değişti" sinyali verir. İstemci durumu `operation/check` ile okur.
+     */
     @Sse('/:id/operation/stream')
     public async streamPaymentStatus(@Param() { id }: { id: string }) {
-        return this.ps.paymentStream.pipe(filter((p) => p.id === id));
+        return this.ps.paymentStream.pipe(
+            filter((p) => p.id === id),
+            map((p) => ({ data: { id: p.id } })),
+        );
     }
 
 

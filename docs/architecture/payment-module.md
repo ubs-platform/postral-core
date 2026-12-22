@@ -28,6 +28,18 @@ without estimating a commission percentage or fixed transaction charge.
 
 Use `NonProductionGuard` for development-only endpoints. Administrative mutations use `JwtAuthGuard`, `RolesGuard`, and the `admin` or `postral-admin` roles.
 
+### Who can access a payment
+
+`PaymentAccessService` decides this for every `/payment/:id` endpoint; all of them require a session token except the two listed below.
+
+- The customer (any user who can see the customer account) and Postral admins can view, start and cancel a payment.
+- A seller with an item in the payment can view it, but gets only their own items.
+- Everyone else gets 404.
+- Confirming an open payment requires `OWNER` or `EDIT` on the account sent as `sellerAccountId`.
+- `GET /payment-items` returns items of payments the user is the customer of, plus items the user sells. Internal callers use `findItemsByCriteria`, which is not limited.
+
+Without a session: `GET /payment/operation/:operationId/return`, because the channel sends the browser there, and the `operation/stream` SSE, because `EventSource` cannot send a token. The stream therefore carries only a change signal; clients read the state from `operation/check`.
+
 ### Returning from a channel payment page
 
 Clients send the absolute frontend URL to return to as

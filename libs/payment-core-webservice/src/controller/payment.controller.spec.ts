@@ -10,6 +10,8 @@ import { PaymentChannelConfigService } from '../service/payment-channel-config.s
 import { ExternalPlatformPaymentService } from '../service/external-platform-payment.service';
 import { AgreementRenderService } from '../service/agreement-render.service';
 import { AuthUtilService } from '../service/auth-util.service';
+import { PaymentAccessService } from '../service/payment-access.service';
+import { JwtAuthGuard } from '@ubs-platform/users-microservice-helper';
 
 describe('PaymentController checkout IP context', () => {
     it('overwrites body IP and ignores untrusted forwarding headers', async () => {
@@ -33,6 +35,7 @@ describe('PaymentController checkout IP context', () => {
                 { provide: ExternalPlatformPaymentService, useValue: {} },
                 { provide: AgreementRenderService, useValue: {} },
                 { provide: AuthUtilService, useValue: {} },
+                { provide: PaymentAccessService, useValue: { assertCanPay: jest.fn() } },
                 {
                     provide: PaymentChannelConfigService,
                     useValue: {
@@ -48,7 +51,7 @@ describe('PaymentController checkout IP context', () => {
                     },
                 },
             ],
-        }).compile();
+        }).overrideGuard(JwtAuthGuard).useValue({ canActivate: () => true }).compile();
         const app = module.createNestApplication<NestFastifyApplication>(
             new FastifyAdapter(),
         );
@@ -90,9 +93,10 @@ describe('PaymentController checkout IP context', () => {
                 { provide: ExternalPlatformPaymentService, useValue: {} },
                 { provide: AgreementRenderService, useValue: {} },
                 { provide: AuthUtilService, useValue: {} },
+                { provide: PaymentAccessService, useValue: { assertCanPay: jest.fn() } },
                 { provide: PaymentChannelConfigService, useValue: {} },
             ],
-        }).compile();
+        }).overrideGuard(JwtAuthGuard).useValue({ canActivate: () => true }).compile();
         const app = module.createNestApplication<NestFastifyApplication>(
             new FastifyAdapter(),
         );
