@@ -1,6 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOperator, In, Repository } from 'typeorm';
+import { FindOperator, In, IsNull, Repository } from 'typeorm';
 import { TypeormSearchUtil } from './base/typeorm-search-util';
 
 import { ReportDTO, ReportFullDTO, ReportSearchPaginationDTO } from '@tk-postral/payment-common';
@@ -111,7 +111,7 @@ export class ReportService {
      */
     async reportReconstruct(reconstruction: ReportReconstructionDTO) {
         const { reportId, findNotExistingPaymentsForAccountId } = reconstruction;
-        let oldReport = await this.reportRepo.findOne({ where: { id: reportId }, relations: ['query'] });
+        const oldReport = await this.reportRepo.findOne({ where: { id: reportId }, relations: ['query'] });
         if (!oldReport) {
             throw new Error(`Report ${reportId} not found`);
         }
@@ -125,9 +125,18 @@ export class ReportService {
             throw new Error(`Report ${reportId} is already archived.`);
         }
         const currentReportLabel = oldReport.periodLabel;
-        oldReport.periodLabel = oldReport.periodLabel + '_OLD_' + Date.now();
+        // Yeni rapor faturalanmamış açılır; faturalanmış bir rapor yeniden oluşturulursa aynı satışlar ikinci
+        // kez faturalanır. Koşul UPDATE'in içinde: aynı anda çalışan billing satırı kilitlediyse sonucu beklenir.
+        const archivedLabel = currentReportLabel + '_OLD_' + Date.now();
+        const { affected } = await this.reportRepo.update(
+            { id: reportId, archived: false, billedAt: IsNull() },
+            { periodLabel: archivedLabel, archived: true },
+        );
+        if (!affected) {
+            throw new ConflictException(`Report ${reportId} is already billed or archived and cannot be reconstructed`);
+        }
+        oldReport.periodLabel = archivedLabel;
         oldReport.archived = true;
-        oldReport = await this.reportRepo.save(oldReport);
         const brandNewReport = await this.reportDigestionService.findOrCreateByQuery(oldReport.query, currentReportLabel, oldReport.currency);
         if (findNotExistingPaymentsForAccountId) {
             await this.includeOlderNotIncludedPayments(oldReport.query.ownerAccountId!, currentReportLabel, oldReport.id, brandNewReport.id);

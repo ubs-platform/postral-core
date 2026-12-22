@@ -47,6 +47,7 @@ Without a session: `GET /payment/operation/:operationId/return`, because the cha
 - Users see `SELLER` reports and queries of accounts they belong to. Everything else is 404, and `fetch-in-progress` leaves out reports the user cannot see.
 - Creating, editing or deleting a query needs `OWNER` or `EDIT` on its account. An edit checks both the stored and the new account.
 - Postral admins see everything. Platform reports, `admin=true` searches and `report/reconstruct` are for them only.
+- A billed report cannot be reconstructed (409): the new report would be unbilled and its sales would be invoiced again.
 
 ### Returning from a channel payment page
 
