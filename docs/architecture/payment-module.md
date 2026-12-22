@@ -28,6 +28,28 @@ without estimating a commission percentage or fixed transaction charge.
 
 Use `NonProductionGuard` for development-only endpoints. Administrative mutations use `JwtAuthGuard`, `RolesGuard`, and the `admin` or `postral-admin` roles.
 
+### Who can access a payment
+
+`PaymentAccessService` decides this for every `/payment/:id` endpoint; all of them require a session token except the two listed below.
+
+- The customer (any user who can see the customer account) and Postral admins can view, start and cancel a payment.
+- A seller with an item in the payment can view it, but gets only their own items.
+- Everyone else gets 404.
+- An open payment is confirmed only by the account that issues its invoice: the platform account for commission, the seller for earnings. The user needs `OWNER` or `EDIT` on that account; admins get no exception.
+- `GET /payment-items` returns items of payments the user is the customer of, plus items the user sells. Internal callers use `findItemsByCriteria`, which is not limited.
+
+Without a session: `GET /payment/operation/:operationId/return`, because the channel sends the browser there, and the `operation/stream` SSE, because `EventSource` cannot send a token. The stream therefore carries only a change signal; clients read the state from `operation/check`.
+
+### Who can access a report
+
+`ReportAccessService` decides this for `/report` and `/report-query`; all endpoints require a session token.
+
+- Users see `SELLER` reports and queries of accounts they belong to. Everything else is 404, and `fetch-in-progress` leaves out reports the user cannot see.
+- Creating, editing or deleting a query needs `OWNER` or `EDIT` on its account. An edit checks both the stored and the new account.
+- Postral admins see everything. Platform reports, `admin=true` searches and `report/reconstruct` are for them only.
+- A billed report cannot be reconstructed (409): the new report would be unbilled and its sales would be invoiced again.
+- An account can have one daily `SELLER` and one daily `PLATFORM_SELLER` query per currency (409 otherwise). Billing sums every daily query, so a second one would invoice the same sales twice.
+
 ### Returning from a channel payment page
 
 Clients send the absolute frontend URL to return to as

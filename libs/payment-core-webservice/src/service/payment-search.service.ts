@@ -1,4 +1,4 @@
-import { Injectable, Query } from '@nestjs/common';
+import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Payment } from '@tk-postral/postral-entities';
 import {
@@ -77,11 +77,17 @@ export class PaymentSearchService {
         const where = {};
 
         // Eğer admin değilse, kullanıcının yetkili olduğu hesapları bulmamız gerekiyor. Ve arama kriterlerine göre filtrelememiz gerekiyor.
-        if (modelSearch.searchSide !== 'ADMIN') {
-            if (!user) {
-                throw new Error('Unauthorized');
+        if (!user) {
+            throw new UnauthorizedException();
+        }
+        if (modelSearch.searchSide === 'ADMIN') {
+            if (!user.roles?.includes('ADMIN')) {
+                throw new ForbiddenException('Only admins can search with searchSide=ADMIN');
             }
-
+            if (modelSearch.customerAccountId) {
+                userRelatedAccountIds = modelSearch.customerAccountId.split(',');
+            }
+        } else {
             // Kullanıcının yetkili olduğu hesapları getir
             const authorizedAccountIds =
                 await this.authUtilService.fetchUserAccountIds(user!.id, [
@@ -136,12 +142,6 @@ export class PaymentSearchService {
                 paymentStatus: In(modelSearch.paymentStatus.split(',')),
             });
         }
-        if (modelSearch.customerAccountId) {
-            Object.assign(where, {
-                customerAccountId: modelSearch.customerAccountId,
-            });
-        }
-
         if (
             modelSearch.paymentChannelIds &&
             modelSearch.paymentChannelIds.length > 0
@@ -188,15 +188,15 @@ export class PaymentSearchService {
     }
 
     async accountIdsInPayment(
-        user?: UserAuthBackendDTO,
+        user: UserAuthBackendDTO,
        filter?: RelatedAccountFilterDto
     ): Promise<AccountDTO[]> {
-        if (user && user.roles.includes('ADMIN')) {
+        if (user.roles?.includes('ADMIN')) {
             // Admin tüm hesapları görebilir bu yüzden account servisten tüm hesapları çekebiliriz.
             return await this.accountService.fetchAll({ admin: 'true' }, user);
         }
         const relatedAccountIds =
-            await this.authUtilService.fetchUserAccountIds(user!.id, [
+            await this.authUtilService.fetchUserAccountIds(user.id, [
                 [Capability.OWNER],
                 [Capability.EDIT],
                 [Capability.VIEW],

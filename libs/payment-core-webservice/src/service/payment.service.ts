@@ -650,10 +650,10 @@ export class PaymentService extends TransactionalService {
             throw new BadRequestException('Open payment is already resolved');
         }
 
-        // Yetki kontrolü: satıcı ya müşteri (komisyon) ya da items içinde sellerAccountId (hakediş)
-        const isCustomer = payment.customerAccountId === sellerAccountId;
-        const isSeller = payment.items?.some((i) => i.sellerAccountId === sellerAccountId);
-        if (!isCustomer && !isSeller) {
+        // Yalnızca faturayı kesen taraf onaylar: komisyonda platform hesabı, hakedişte satıcı.
+        // İkisinde de kalemin sellerAccountId'si budur (bkz. BillingService).
+        const isIssuer = payment.items?.some((i) => i.sellerAccountId === sellerAccountId);
+        if (!isIssuer) {
             throw new ForbiddenException('You are not authorized to confirm this payment');
         }
 

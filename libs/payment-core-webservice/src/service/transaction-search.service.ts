@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Payment, SellerPaymentOrder } from '@tk-postral/postral-entities';
 import {
@@ -46,12 +46,16 @@ export class SellerPaymentOrderSearchService {
         private readonly paymentRepo: Repository<Payment>,
     ) { }
 
-    async fetchById(id: string, user?: UserAuthBackendDTO | undefined) {
-        // TODO: Rol kontrolü eklenebilir. Şu an sadece authentication var. Admin olmayan kullanıcılar sadece kendi hesaplarıyla ilişkili transactionları görebilmeli.
-        // this.checkAuthorizationForTransaction(id, user);
+    /** Siparişi yalnızca satıcı hesabını görebilen kullanıcıya veya ADMIN'e döner. */
+    async fetchById(id: string, user: UserAuthBackendDTO) {
         const transaction = await this.transactionRepo.findOneBy({ id });
-        if (!transaction) {
-            throw new Error('Transaction not found');
+        // Yetkisiz erişim de 404 döner; siparişin varlığı belli edilmez.
+        if (
+            !transaction ||
+            (!user.roles?.includes('ADMIN') &&
+                !(await this.fetchAccountIds(user)).includes(transaction.targetAccountId))
+        ) {
+            throw new NotFoundException('Transaction not found');
         }
         return (await this.withExternalPlatform([this.transactionMapper.toDto(transaction)]))[0];
     }
@@ -123,42 +127,38 @@ export class SellerPaymentOrderSearchService {
     ) {
         const where = {};
         let orClause = [{}];
-        let authorizedAccountIds: string[] = [];
+        const requestedAccountIds = modelSearch.targetAccountIds?.split(',');
 
-        if (modelSearch.admin !== "true") {
-            if (!user) {
-                throw new Error('Unauthorized');
+        if (!user) {
+            throw new UnauthorizedException();
+        }
+        if (modelSearch.admin === 'true') {
+            if (!user.roles?.includes('ADMIN')) {
+                throw new ForbiddenException('Only admins can search with admin=true');
             }
-
-            // Kullanıcının yetkili olduğu hesapları getir
-            authorizedAccountIds = await this.fetchAccountIds(user);
-            // Eğer targetAccountIds ile arama yapılacaksa, kullanıcının yetkili olduğu hesaplarla kesişen targetAccountIds'leri al
-            // Aksi halde, kullanıcının yetkili olduğu tüm hesapları targetAccountIds olarak kullan
-            if (modelSearch.targetAccountIds) {
-
-                const intersection = modelSearch.targetAccountIds.split(','); //this.getIntersections(authorizedAccountIds, );
-                Object.assign(where, {
-                    targetAccountId: In(intersection),
-                });
-
-            } else {
-                Object.assign(where, {
-                    targetAccountId: In(authorizedAccountIds),
-                });
+            if (requestedAccountIds) {
+                Object.assign(where, { targetAccountId: In(requestedAccountIds) });
             }
+        } else {
+            // İstenen hesaplardan yalnızca kullanıcının yetkili oldukları aranır.
+            const authorizedAccountIds = await this.fetchAccountIds(user);
+            Object.assign(where, {
+                targetAccountId: In(
+                    requestedAccountIds
+                        ? authorizedAccountIds.filter((id) => requestedAccountIds.includes(id))
+                        : authorizedAccountIds,
+                ),
+            });
+        }
 
+        if (modelSearch.id) {
+            Object.assign(where, { id: modelSearch.id });
         }
 
 
         if (modelSearch.sourceAccountIds) {
             Object.assign(where, {
                 sourceAccountId: In(modelSearch.sourceAccountIds.split(',')),
-            });
-        }
-
-        if (modelSearch.targetAccountIds) {
-            Object.assign(where, {
-                targetAccountId: In(modelSearch.targetAccountIds.split(',')),
             });
         }
 

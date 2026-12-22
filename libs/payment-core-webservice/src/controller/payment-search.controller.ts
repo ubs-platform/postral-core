@@ -4,7 +4,7 @@ import { PaymentSearchPaginationFlatDTO, RelatedAccountFilterDto } from '@tk-pos
 import { UserAuthBackendDTO } from '@ubs-platform/users-common';
 import {
     CurrentUser,
-    UserIntercept,
+    JwtAuthGuard,
 } from '@ubs-platform/users-microservice-helper';
 import { PaymentSearchFlatDTO } from '@tk-postral/payment-common';
 
@@ -13,26 +13,27 @@ export class PaymentSearchController {
     constructor(private pss: PaymentSearchService) { }
 
     @Get()
+    @UseGuards(JwtAuthGuard)
     public async fetchAll(
         @Query() search: PaymentSearchPaginationFlatDTO,
-        @CurrentUser() user?: UserAuthBackendDTO,
+        @CurrentUser() user: UserAuthBackendDTO,
     ) {
         return await this.pss.findAll(search, user);
     }
 
     @Get('/_search')
-    @UseGuards(UserIntercept)
+    @UseGuards(JwtAuthGuard)
     public async searchAll(
         @Query() search: PaymentSearchPaginationFlatDTO,
-        @CurrentUser() user?: UserAuthBackendDTO,
+        @CurrentUser() user: UserAuthBackendDTO,
     ) {
         return await this.pss.modelSearch(search, user);
     }
 
     @Get('/related-accounts')
-    @UseGuards(UserIntercept)
+    @UseGuards(JwtAuthGuard)
     public async fetchRelatedAccounts(
-        @CurrentUser() user?: UserAuthBackendDTO,
+        @CurrentUser() user: UserAuthBackendDTO,
         @Query() filter?: RelatedAccountFilterDto
     ) {
         return await this.pss.accountIdsInPayment(user, filter);
