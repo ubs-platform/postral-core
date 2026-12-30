@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { MicroserviceSetupUtil } from '@ubs-platform/microservice-setup-util';
 import { PaymentCoreWebserviceModule } from '@tk-postral/payment-core-webservice';
 import { PaymentsEntities } from '@tk-postral/postral-entities';
+import { isAllInOne, ubsServices } from './all-in-one';
 
 @Module({
     imports: [
@@ -16,16 +17,19 @@ import { PaymentsEntities } from '@tk-postral/postral-entities';
             password: process.env.POSTRAL_DB_PASSWORD || '',
             database: process.env.POSTRAL_DB_NAME || 'postral_core',
             entities: PaymentsEntities,
+            // Adds the entities of the UBS services.
+            autoLoadEntities: true,
             synchronize: true,
             timezone: 'Z',
             logging: (process.env.POSTRAL_DB_LOGGING_FLAGS || 'error').split(',') as any,
             extra: {
-                connectionLimit: 5,
+                connectionLimit: isAllInOne() ? 15 : 5,
             },
         }),
         PaymentCoreWebserviceModule.register(
             MicroserviceSetupUtil.setupClient('', 'MICROSERVICE_CLIENT'),
         ),
+        ...ubsServices(),
     ],
     exports: [TypeOrmModule, PaymentCoreWebserviceModule],
 })

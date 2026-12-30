@@ -5,17 +5,24 @@ import {
     NestFastifyApplication,
     FastifyAdapter,
 } from '@nestjs/platform-fastify';
+import fastifyMultipart from '@fastify/multipart';
+import { isAllInOne } from './all-in-one';
 import { PaymentModule } from './payment.module';
-
 
 async function bootstrap() {
     // await databaseMigration();
-    const adapter = new FastifyAdapter();
-    // adapter.register(fastifyMultipart);
+    // The UBS services are used to being called with a trailing slash.
+    const adapter = new FastifyAdapter({ ignoreTrailingSlash: isAllInOne() });
     const app = await NestFactory.create<NestFastifyApplication>(
         PaymentModule,
         adapter,
     );
+    if (isAllInOne()) {
+        // Upper bound for every upload; each file category has its own limit.
+        await app.register(fastifyMultipart, {
+            limits: { fileSize: 30 * 1024 * 1024 },
+        });
+    }
     const globalPrefix = 'api';
     app.connectMicroservice(
         MicroserviceSetupUtil.setupServer('tetakent-postral-payment'),

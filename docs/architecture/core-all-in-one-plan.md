@@ -15,17 +15,31 @@ Work happens on the `feature/core-all-in-one` branch of `ubs-mona-mr`, `postral-
 | files | Done, content is stored in 1 MB pieces |
 | users: accounts, sessions, registration, external sign-in, API keys | Done |
 | users: ownerships, groups and invitations | Done |
-| Import the UBS webservice modules in the payment app | Next. None of the UBS services in this table needs Mongo any more |
+| Import the UBS webservice modules in the payment app | Done, off by default |
+| UI proxy, Docker Compose file and installer for the All In One | Next |
 
 social, superlama, greenhat and ip-blocker are not part of the All In One.
 
-## Importing UBS Modules in the Payment App
+## UBS Modules in the Payment App
 
-- Set `UBS_DB_DRIVER=mariadb` (or `mysql`) and add `autoLoadEntities: true` to the existing TypeORM connection. UBS tables have the `ubs_` prefix.
-- Do not enable the modules while a separate UBS instance runs on the same Engine5: both would answer the same messages.
-- `notify-webservice` needs `@nestjs-modules/mailer`, `nodemailer` and `handlebars` as dependencies of Postral.
-- `files-webservice` needs `sharp`, and `main.ts` must register `@fastify/multipart`. Without a `limits.fileSize` (30 MB in the UBS applications) it rejects uploads over 1 MB. Proxies in front need a matching `client_max_body_size`, whose nginx default is 1 MB.
-- The UI proxy (`infrastructure/config/postral-ui.conf`) must send the UBS paths to the payment app.
+`POSTRAL_ALL_IN_ONE=true` makes the payment app load users, notify, feedback, files and cscd (`apps/payment/src/all-in-one.ts`). Without it nothing of them is loaded and the app works with separate UBS processes as before.
+
+- Do not enable it while a separate UBS instance runs on the same Engine5: both would answer the same messages.
+- The UBS services use the `POSTRAL_DB_*` connection; `UBS_DB_DRIVER` is set from `POSTRAL_DB_DRIVER`. Their tables have the `ubs_` prefix. Data of an existing Mongo installation is not copied.
+- Their other variables are the ones of UBS: `UBS_USERS_INITIAL_*`, `U_USERS_*`, `UNOTIFY_*`.
+- All paths are directly under `/api`, for example `/api/auth` and `/api/file`. The UI proxy (`infrastructure/config/postral-ui.conf`) must send the UBS paths to the payment app and needs a `client_max_body_size` above 30 MB for `/api/file`.
+- Services still talk over Engine5, also inside the process. An ownership is therefore stored shortly after its account is created, as with separate processes.
+- **MySQL does not work yet.** The UBS tables support it, but Postral's own entities have `mediumtext` columns with a default value (`account_payment_transaction`, `report_query`, `seller_payment_order`), which MySQL 8 refuses.
+
+### UBS packages
+
+`notify-webservice`, `files-webservice` and `crud-base-typeorm` are not on npm yet, and the published versions of the others have no SQL support. The five `*-webservice` packages are therefore missing from `package.json`: `npm install` would fail. Until UBS is published, run this in `ubs-mona-mr` after every `npm install` here, otherwise the payment app does not compile:
+
+```bash
+npm run xr patch-libs ../postral-core/node_modules
+```
+
+After publishing, add the five packages with the new version. The Docker build needs that too, because it installs from npm.
 
 ## Before the First Release
 
