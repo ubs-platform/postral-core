@@ -60,3 +60,7 @@ infrastructure/mariadb-data
 infrastructure/redis-data
 # app-level local env files (see dev.env.example)
 apps/*/dev.env
+# settings of an installed Postral, with the copies the supervisor makes
+postral.env
+postral.env.*
+!postral.env.example

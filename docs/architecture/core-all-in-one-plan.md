@@ -16,6 +16,7 @@ Work happens on the `feature/core-all-in-one` branch of `ubs-mona-mr`, `postral-
 | users: accounts, sessions, registration, external sign-in, API keys | Done |
 | users: ownerships, groups and invitations | Done |
 | Import the UBS webservice modules in the payment app | Done, off by default |
+| Environment file, editing it in the admin pages and restarting | Done |
 | UI proxy, Docker Compose file and installer for the All In One | Next |
 
 social, superlama, greenhat and ip-blocker are not part of the All In One.
@@ -30,6 +31,17 @@ social, superlama, greenhat and ip-blocker are not part of the All In One.
 - All paths are directly under `/api`, for example `/api/auth` and `/api/file`. The UI proxy (`infrastructure/config/postral-ui.conf`) must send the UBS paths to the payment app and needs a `client_max_body_size` above 30 MB for `/api/file`.
 - Services still talk over Engine5, also inside the process. An ownership is therefore stored shortly after its account is created, as with separate processes.
 - **MySQL does not work yet.** The UBS tables support it, but Postral's own entities have `mediumtext` columns with a default value (`account_payment_transaction`, `report_query`, `seller_payment_order`), which MySQL 8 refuses.
+
+### Environment file of an installation
+
+An installed application reads `postral.env` beside `main.js`, or the file that `POSTRAL_ENV_FILE` names. `apps/payment/postral.env.example` is a template. Without such a file, as in Docker and in development, nothing below applies and the application runs as a single process.
+
+- With a file, the started process is only a supervisor (`apps/payment/src/installation/supervisor.ts`). It runs the same `main.js` again as a child with the values of the file, which win over the variables of the system. A later `run.sh` or `run.exe` therefore only has to start `node main.js`.
+- An `ADMIN` can change the variables listed in `environment-variables.ts` and restart, under `/api/environment-settings`. `POSTRAL_ADMIN` cannot: whoever sets the database or the token secret can become any user. Secrets are never returned. Other variables are changed in the file by hand; the reasons are in that list.
+- After every successful start the file is copied to `postral.env.last-good`. When a restart requested in the admin pages fails, or is not ready within two minutes, that copy is restored, the failed file is kept as `postral.env.failed`, and the page says so. An unreachable Engine5 takes the full two minutes, an unreachable database about 30 seconds.
+- A crash at any other time ends the supervisor with the same exit code. Starting again after that is the job of the service manager.
+- All three files contain secrets and are created with mode 600 (an existing file keeps its mode). The process needs write permission for the folder.
+- To try it in development, set `POSTRAL_ENV_FILE`: every build empties `dist`, including a file placed there.
 
 ### UBS packages
 

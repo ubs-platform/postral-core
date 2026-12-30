@@ -1,38 +1,19 @@
-import { NestFactory } from '@nestjs/core';
-import { Logger } from '@nestjs/common';
-import { MicroserviceSetupUtil } from '@ubs-platform/microservice-setup-util';
-import {
-    NestFastifyApplication,
-    FastifyAdapter,
-} from '@nestjs/platform-fastify';
-import fastifyMultipart from '@fastify/multipart';
-import { isAllInOne } from './all-in-one';
-import { PaymentModule } from './payment.module';
+import { findEnvFile } from './installation/env-file';
+import { isSupervised } from './installation/supervised-process';
+import { Supervisor } from './installation/supervisor';
 
-async function bootstrap() {
-    // await databaseMigration();
-    // The UBS services are used to being called with a trailing slash.
-    const adapter = new FastifyAdapter({ ignoreTrailingSlash: isAllInOne() });
-    const app = await NestFactory.create<NestFastifyApplication>(
-        PaymentModule,
-        adapter,
-    );
-    if (isAllInOne()) {
-        // Upper bound for every upload; each file category has its own limit.
-        await app.register(fastifyMultipart, {
-            limits: { fileSize: 30 * 1024 * 1024 },
-        });
-    }
-    const globalPrefix = 'api';
-    app.connectMicroservice(
-        MicroserviceSetupUtil.setupServer('tetakent-postral-payment'),
-    );
-    app.setGlobalPrefix(globalPrefix);
-    const port = process.env.PORT || 3000;
-    await app.startAllMicroservices();
-    await app.listen(port, '0.0.0.0');
-    Logger.log(
-        `🚀 Application is running on: http://localhost:${port}/${globalPrefix}`,
-    );
+/**
+ * An installed application has an environment file. This process then only
+ * supervises: it runs the same file again with the values of that file. In
+ * Docker and in development there is no file and the application runs here.
+ */
+const envFile = isSupervised() ? undefined : findEnvFile();
+if (envFile) {
+    const supervisor = new Supervisor({ envFile, script: process.argv[1] });
+    process.on('SIGINT', () => supervisor.shutdown());
+    process.on('SIGTERM', () => supervisor.shutdown());
+    supervisor.start();
+} else {
+    // Loaded only now: the modules read the environment while being imported.
+    void import('./bootstrap').then((m) => m.bootstrap());
 }
-bootstrap();
