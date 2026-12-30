@@ -18,8 +18,8 @@ Work happens on the `feature/core-all-in-one` branch of `ubs-mona-mr`, `postral-
 | Import the UBS webservice modules in the payment app | Done, off by default |
 | Environment file, editing it in the admin pages and restarting | Done |
 | Serving the user interface without a proxy | Done |
-| iyzico as a webservice library inside the payment app | Next |
-| Docker Compose file and installer for the All In One | Later |
+| iyzico as a webservice library inside the payment app | Done, sandbox only |
+| Docker Compose file and installer for the All In One | Next |
 
 social, superlama, greenhat and ip-blocker are not part of the All In One.
 
@@ -53,7 +53,15 @@ The All In One serves the built user interface itself when `public/index.html` e
 - To try it in development, set `POSTRAL_UI_DIRECTORY` to the absolute path of `apps/payment/public` and open the port of the payment app.
 - The browser calls `/api/users/...` or `/service/payment/api/...`; these prefixes are removed as `postral-ui.conf` does. A new prefix needs an entry in `PREFIXES`.
 - Files are read once at the start, so restart after copying a new build.
-- **iyzico does not work without a proxy yet.** It is a separate process and its addresses answer 404 here.
+
+### iyzico
+
+The channel lives in `libs/integration-iyzico-webservice`. `apps/integration-iyzico` runs it as a separate process, as before; the All In One runs it inside the payment app when `IYZIPAY_API_KEY` is set (`usesIyzico()` in `all-in-one.ts`).
+
+- It also needs `IYZIPAY_SECRET_KEY` and `IYZICO_PUBLIC_BASE_URL`, which is the address of the user interface followed by `/service/payment/api/iyzico/`. With a key but without these the application does not start.
+- **It supports only the iyzico sandbox and is off when `NODE_ENV=production`**; a warning says so. Live payments need that support first. Until then its settings are not on the installation settings page.
+- Do not run the separate process on the same Engine5 at the same time: both would answer the same messages.
+- Its tables are created in the database of the payment app. Operations stored by a separate process in another database are not copied, so payments made there cannot be refunded here.
 
 ### UBS packages
 

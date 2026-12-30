@@ -28,6 +28,15 @@
         "tsConfigPath": "apps/integration-iyzico/tsconfig.app.json"
       }
     },
+    "integration-iyzico-webservice": {
+      "type": "library",
+      "root": "libs/integration-iyzico-webservice",
+      "entryFile": "index",
+      "sourceRoot": "libs/integration-iyzico-webservice/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/integration-iyzico-webservice/tsconfig.lib.json"
+      }
+    },
     "payment": {
       "type": "application",
       "root": "apps/payment",

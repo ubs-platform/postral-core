@@ -10,7 +10,7 @@ Mevcut depo şunları içerir:
 
 - `payment` uygulaması: ödeme servisi için Nest uygulaması ve çalışma zamanı yapılandırması.
 - `testo` uygulaması: Postral için akış test uygulaması. Hâlâ aktif geliştirme aşamasındadır ve tam olarak hazır değildir.
-- Paylaşılan kütüphaneler: `payment-core-webservice` (ödeme yaşam döngüsü, item, rapor, iade, fatura ve ilişkili alan mantığı), `payment-common`, `postral-entities`, `common-utils`.
+- Paylaşılan kütüphaneler: `payment-core-webservice` (ödeme yaşam döngüsü, item, rapor, iade, fatura ve ilişkili alan mantığı), `integration-iyzico-webservice` (iyzico ödeme kanalı), `payment-common`, `postral-entities`, `common-utils`.
 
 ## Platform bağımlılığı (UBS Mona)
 

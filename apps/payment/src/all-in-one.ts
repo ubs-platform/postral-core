@@ -1,12 +1,12 @@
-import type { DynamicModule } from '@nestjs/common';
+import { Logger, type DynamicModule } from '@nestjs/common';
 
 /**
  * Whether this process also runs the UBS services it needs, instead of using
  * separate UBS processes. Off by default: with a separate UBS on the same
  * Engine5 both would answer the same messages.
  */
-export function isAllInOne(): boolean {
-    return process.env.POSTRAL_ALL_IN_ONE === 'true';
+export function isAllInOne(env: NodeJS.ProcessEnv = process.env): boolean {
+    return env.POSTRAL_ALL_IN_ONE === 'true';
 }
 
 /**
@@ -20,6 +20,37 @@ export function ubsServices(): Promise<DynamicModule>[] {
     return [
         import('./ubs-services.module').then((m) => ({
             module: m.UbsServicesModule,
+        })),
+    ];
+}
+
+/**
+ * Whether the All In One also runs the iyzico channel. The channel throws
+ * without its settings and in production, as it supports only the sandbox.
+ * That must not keep everything else from starting.
+ */
+export function usesIyzico(env: NodeJS.ProcessEnv = process.env): boolean {
+    return (
+        isAllInOne(env) &&
+        !!env.IYZIPAY_API_KEY &&
+        env.NODE_ENV !== 'production'
+    );
+}
+
+/** The iyzico channel, or nothing. Loaded only when needed. */
+export function iyzicoServices(): Promise<DynamicModule>[] {
+    if (!usesIyzico()) {
+        if (isAllInOne() && process.env.IYZIPAY_API_KEY) {
+            Logger.warn(
+                'The iyzico channel is off: it supports only the sandbox, which is not used in production',
+                'AllInOne',
+            );
+        }
+        return [];
+    }
+    return [
+        import('@tk-postral/integration-iyzico-webservice').then((m) => ({
+            module: m.IntegrationIyzicoWebserviceModule,
         })),
     ];
 }

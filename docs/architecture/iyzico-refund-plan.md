@@ -44,10 +44,10 @@ states remain required so an unsuccessful attempt cannot cause a double refund.
 - The existing [channel operation entity](../../libs/postral-entities/src/entity/payment-channel-operation.entity.ts)
   already has `originalOperationId`. No second generic payment-operation model
   or parallel refund HTTP API is needed.
-- The [iyzico adapter](../../apps/integration-iyzico/src/integration-iyzico.service.ts)
-  only initializes purchases. Its [checkout mapper](../../apps/integration-iyzico/src/iyzico-checkout.mapper.ts)
+- The [iyzico adapter](../../libs/integration-iyzico-webservice/src/integration-iyzico.service.ts)
+  only initializes purchases. Its [checkout mapper](../../libs/integration-iyzico-webservice/src/iyzico-checkout.mapper.ts)
   explicitly rejects refunds.
-- [IyzicoOperation](../../apps/integration-iyzico/src/iyzico-operation.entity.ts)
+- [IyzicoOperation](../../libs/integration-iyzico-webservice/src/iyzico-operation.entity.ts)
   already stores the verified provider payment ID and original
   `paymentItemId -> paymentTransactionId / price / paidPrice` mapping.
 
@@ -198,8 +198,8 @@ Use the item-level `sdk.refund.create` (`POST /payment/refund`) with
 `paymentTransactionId`, `price`, currency and stable conversation ID. Prefer this
 over payment-level Refund V2 so the refunded seller/product lines are explicit.
 
-Extend the [app-local SDK declaration](../../apps/integration-iyzico/src/iyzipay.d.ts)
-and [IyzicoClientService](../../apps/integration-iyzico/src/iyzico-client.service.ts)
+Extend the [library-local SDK declaration](../../libs/integration-iyzico-webservice/src/iyzipay.d.ts)
+and [IyzicoClientService](../../libs/integration-iyzico-webservice/src/iyzico-client.service.ts)
 with typed request handling and unknown-response validation:
 
 - Verify response HMAC using the documented parameter order:

@@ -1,0 +1,10 @@
+{
+  "name": "@tk-postral/integration-iyzico-webservice",
+  "version": "1.0.0",
+  "description": "Postral iyzico payment channel NestJS webservice module",
+  "iksir": {
+    "type": "LIBRARY",
+    "libraryMode": "PEER",
+    "buildSubFolder": ""
+  }
+}

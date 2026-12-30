@@ -10,7 +10,7 @@ The current repository primarily includes:
 
 - `payment` app: Nest application and runtime configuration for the payment service.
 - `testo` app: flow testing app for Postral. It is still under active development and not fully ready yet.
-- shared libs: `payment-core-webservice` (payment lifecycle, items, reports, refunds, invoices, and related domain logic), `payment-common`, `postral-entities`, and `common-utils`.
+- shared libs: `payment-core-webservice` (payment lifecycle, items, reports, refunds, invoices, and related domain logic), `integration-iyzico-webservice` (iyzico payment channel), `payment-common`, `postral-entities`, and `common-utils`.
 
 ## Platform dependency (UBS Mona)
 

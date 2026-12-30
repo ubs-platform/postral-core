@@ -31,7 +31,6 @@ export function mapCheckout(
     // Tanımsızsa sub-merchant (marketplace) yönlendirmesi kapalıdır.
     subMerchantKeys?: ReadonlyMap<string, string>,
 ) {
-    console.info("Postral Payment:", payment);
     if (payment.type !== 'PURCHASE') {
         throw new BadRequestException('iyzico refunds are not implemented yet');
     }
@@ -190,6 +189,5 @@ export function mapCheckout(
             : {}),
         basketItems,
     };
-    console.log('iyzicoCheckoutRequest:', iyzicoCheckoutRequest);
     return iyzicoCheckoutRequest;
 }

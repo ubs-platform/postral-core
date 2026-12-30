@@ -75,7 +75,8 @@ into existing values on completion) lists origins such as
 accepted; in production the origin must be listed, and an empty list rejects
 the start request. The URL is re-validated before the redirect.
 
-`apps/integration-iyzico` is a separate sandbox-only Engine5 channel application.
+`libs/integration-iyzico-webservice` is a sandbox-only Engine5 channel. It runs as the
+separate application `apps/integration-iyzico` or inside the All In One.
 It owns provider operations and item-transaction mappings without changing
 `PaymentChannelOperation`. See its [setup and limitations](../../apps/integration-iyzico/README.md).
 The only additional checkout context is server-populated `captureInfo.buyerIp`.

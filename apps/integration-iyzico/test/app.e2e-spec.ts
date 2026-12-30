@@ -2,8 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
-import { IntegrationIyzicoController } from './../src/integration-iyzico.controller';
-import { IntegrationIyzicoService } from './../src/integration-iyzico.service';
+import { IntegrationIyzicoController } from '../../../libs/integration-iyzico-webservice/src/integration-iyzico.controller';
+import { IntegrationIyzicoService } from '../../../libs/integration-iyzico-webservice/src/integration-iyzico.service';
 
 describe('IntegrationIyzicoController (e2e)', () => {
     let app: INestApplication<App>;

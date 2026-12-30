@@ -1,5 +1,10 @@
 # iyzico sandbox adapter
 
+The code is in `libs/integration-iyzico-webservice`; this application only runs it
+as a separate process. The All In One runs the same library inside the payment
+app, see the [All In One plan](../../docs/architecture/core-all-in-one-plan.md#iyzico).
+Run only one of the two on an Engine5.
+
 An independent Engine5 payment channel (`iyzico`), not a replacement for
 `dummy-ecommerce`. Postral remains responsible for payment lifecycle, accounting
 and fulfillment events. This first increment supports full-amount, single-charge
@@ -273,11 +278,11 @@ npm run build -- integration-iyzico
 npm run build -- payment
 node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand \
   --runTestsByPath \
-  apps/integration-iyzico/src/integration-iyzico.service.spec.ts \
-  apps/integration-iyzico/src/integration-iyzico.controller.spec.ts \
-  apps/integration-iyzico/src/iyzico-client.service.spec.ts \
-  apps/integration-iyzico/src/iyzico-refund.service.spec.ts \
-  apps/integration-iyzico/src/refund-rounding.util.spec.ts \
+  libs/integration-iyzico-webservice/src/integration-iyzico.service.spec.ts \
+  libs/integration-iyzico-webservice/src/integration-iyzico.controller.spec.ts \
+  libs/integration-iyzico-webservice/src/iyzico-client.service.spec.ts \
+  libs/integration-iyzico-webservice/src/iyzico-refund.service.spec.ts \
+  libs/integration-iyzico-webservice/src/refund-rounding.util.spec.ts \
   libs/payment-core-webservice/src/service/refund-settlement-accounting.spec.ts \
   libs/payment-core-webservice/src/service/account-payment-transaction.service.spec.ts \
   libs/payment-core-webservice/src/service/refund-channel-operations.spec.ts \

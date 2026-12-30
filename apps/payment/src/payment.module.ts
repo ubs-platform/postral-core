@@ -4,7 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { MicroserviceSetupUtil } from '@ubs-platform/microservice-setup-util';
 import { PaymentCoreWebserviceModule } from '@tk-postral/payment-core-webservice';
 import { PaymentsEntities } from '@tk-postral/postral-entities';
-import { isAllInOne, ubsServices } from './all-in-one';
+import { isAllInOne, iyzicoServices, ubsServices } from './all-in-one';
 import { EnvironmentSettingsController } from './installation/environment-settings.controller';
 import { EnvironmentSettingsService } from './installation/environment-settings.service';
 
@@ -32,6 +32,7 @@ import { EnvironmentSettingsService } from './installation/environment-settings.
             MicroserviceSetupUtil.setupClient('', 'MICROSERVICE_CLIENT'),
         ),
         ...ubsServices(),
+        ...iyzicoServices(),
     ],
     controllers: [EnvironmentSettingsController],
     providers: [EnvironmentSettingsService],

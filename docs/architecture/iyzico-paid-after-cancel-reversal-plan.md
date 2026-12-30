@@ -9,7 +9,7 @@ Reconfirm the referenced contracts and code before implementation.
 ## Problem
 
 The iyzico adapter's `cancel` cancels an unpaid Checkout Form only **locally**
-([integration-iyzico.service.ts](../../apps/integration-iyzico/src/integration-iyzico.service.ts)).
+([integration-iyzico.service.ts](../../libs/integration-iyzico-webservice/src/integration-iyzico.service.ts)).
 iyzico documents no way to invalidate an open form token, so the buyer can still
 pay on an already-open iyzico page until the token expires. When that successful
 callback arrives, the adapter:

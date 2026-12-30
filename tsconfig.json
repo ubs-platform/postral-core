@@ -40,6 +40,12 @@
       "@tk-postral/payment-common/*": [
         "libs/payment-common/src/*"
       ],
+      "@tk-postral/integration-iyzico-webservice": [
+        "libs/integration-iyzico-webservice/src"
+      ],
+      "@tk-postral/integration-iyzico-webservice/*": [
+        "libs/integration-iyzico-webservice/src/*"
+      ],
       "@tk-postral/payment-core-webservice": [
         "libs/payment-core-webservice/src"
       ],
