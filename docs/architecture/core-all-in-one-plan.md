@@ -11,7 +11,7 @@ Work happens on the `feature/core-all-in-one` branch of `ubs-mona-mr`, `postral-
 | Database selection and TypeORM base in UBS (`crud-base-typeorm`) | Done |
 | feedback | Done |
 | notify | Done |
-| cscd | |
+| cscd | Done |
 | files | Set `files-webservice` to `PEER`, it is not published now. `LONGBLOB`; check `max_allowed_packet` |
 | users | Replace the `libs/users-common/...` import paths in `users-webservice`: they break the published package. Add the missing `tsconfig.lib-publish.json` of `users-entity-mongo`, without which it is not embedded. Ownership and group capabilities need their own tables; atomic operations must stay atomic |
 | Import the UBS webservice modules in the payment app | After users, because the others authenticate through it |
@@ -28,4 +28,5 @@ social, superlama, greenhat and ip-blocker are not part of the All In One.
 ## Before the First Release
 
 - **E-mail templates.** A new database has no templates or global variables, so no mail is sent until an admin creates them. The All In One needs default ones.
+- **Country data.** cscd downloads its data (about 60 MB) from GitHub at the first start and retries only at the next start. Installations without internet access need a bundled copy. Idea, on hold: keep a copy of the JSON in our repository and read it from there, also for the Docker builds.
 - **Migrations.** Tables are created with `synchronize: true`, in Postral and in UBS. An update that changes a column can drop it with its data, so installations of customers need TypeORM migrations instead. Deferred on 2026-12-30.
