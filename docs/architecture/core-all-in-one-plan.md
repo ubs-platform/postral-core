@@ -17,7 +17,9 @@ Work happens on the `feature/core-all-in-one` branch of `ubs-mona-mr`, `postral-
 | users: ownerships, groups and invitations | Done |
 | Import the UBS webservice modules in the payment app | Done, off by default |
 | Environment file, editing it in the admin pages and restarting | Done |
-| UI proxy, Docker Compose file and installer for the All In One | Next |
+| Serving the user interface without a proxy | Done |
+| iyzico as a webservice library inside the payment app | Next |
+| Docker Compose file and installer for the All In One | Later |
 
 social, superlama, greenhat and ip-blocker are not part of the All In One.
 
@@ -42,6 +44,16 @@ An installed application reads `postral.env` beside `main.js`, or the file that 
 - A crash at any other time ends the supervisor with the same exit code. Starting again after that is the job of the service manager.
 - All three files contain secrets and are created with mode 600 (an existing file keeps its mode). The process needs write permission for the folder.
 - To try it in development, set `POSTRAL_ENV_FILE`: every build empties `dist`, including a file placed there.
+
+### User interface
+
+The All In One serves the built user interface itself when `public/index.html` exists beside `main.js`, or in the folder `POSTRAL_UI_DIRECTORY` names (`apps/payment/src/installation/user-interface.ts`). No nginx is needed then. Without the folder nothing changes.
+
+- Build and copy it from `lotus-web` with `npm run build:postral:aio`. The default target is `apps/payment/public`, which git ignores. An installation package has to copy that folder beside `main.js`; the build does not, because it empties `dist`.
+- To try it in development, set `POSTRAL_UI_DIRECTORY` to the absolute path of `apps/payment/public` and open the port of the payment app.
+- The browser calls `/api/users/...` or `/service/payment/api/...`; these prefixes are removed as `postral-ui.conf` does. A new prefix needs an entry in `PREFIXES`.
+- Files are read once at the start, so restart after copying a new build.
+- **iyzico does not work without a proxy yet.** It is a separate process and its addresses answer 404 here.
 
 ### UBS packages
 

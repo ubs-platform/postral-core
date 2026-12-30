@@ -12,6 +12,11 @@ import {
     sendToSupervisor,
     stopWithSupervisor,
 } from './installation/supervised-process';
+import {
+    findUserInterface,
+    rewriteUserInterfaceUrl,
+    serveUserInterface,
+} from './installation/user-interface';
 import { PaymentModule } from './payment.module';
 
 export async function bootstrap() {
@@ -19,7 +24,11 @@ export async function bootstrap() {
     if (isSupervised()) stopWithSupervisor(() => close());
     // await databaseMigration();
     // The UBS services are used to being called with a trailing slash.
-    const adapter = new FastifyAdapter({ ignoreTrailingSlash: isAllInOne() });
+    const userInterface = isAllInOne() ? findUserInterface() : undefined;
+    const adapter = new FastifyAdapter({
+        ignoreTrailingSlash: isAllInOne(),
+        ...(userInterface && { rewriteUrl: rewriteUserInterfaceUrl }),
+    });
     const app = await NestFactory.create<NestFastifyApplication>(
         PaymentModule,
         adapter,
@@ -31,6 +40,7 @@ export async function bootstrap() {
             limits: { fileSize: 30 * 1024 * 1024 },
         });
     }
+    if (userInterface) await serveUserInterface(app, userInterface);
     const globalPrefix = 'api';
     app.connectMicroservice(
         MicroserviceSetupUtil.setupServer('tetakent-postral-payment'),

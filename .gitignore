@@ -64,3 +64,5 @@ apps/*/dev.env
 postral.env
 postral.env.*
 !postral.env.example
+# the built user interface, copied from lotus-web
+apps/payment/public
