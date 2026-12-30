@@ -13,7 +13,8 @@ Work happens on the `feature/core-all-in-one` branch of `ubs-mona-mr`, `postral-
 | notify | Done |
 | cscd | Done |
 | files | Done, content is stored in 1 MB pieces |
-| users | Replace the `libs/users-common/...` import paths in `users-webservice`: they break the published package. Add the missing `tsconfig.lib-publish.json` of `users-entity-mongo`, without which it is not embedded. Ownership and group capabilities need their own tables; atomic operations must stay atomic |
+| users: accounts, sessions, registration, external sign-in, API keys | Done |
+| users: ownerships, groups and invitations | Next. Still in Mongo. They need their own tables; atomic operations must stay atomic |
 | Import the UBS webservice modules in the payment app | After users, because the others authenticate through it |
 
 social, superlama, greenhat and ip-blocker are not part of the All In One.
@@ -23,6 +24,7 @@ social, superlama, greenhat and ip-blocker are not part of the All In One.
 - Set `UBS_DB_DRIVER=mariadb` (or `mysql`) and add `autoLoadEntities: true` to the existing TypeORM connection. UBS tables have the `ubs_` prefix.
 - Do not enable the modules while a separate UBS instance runs on the same Engine5: both would answer the same messages.
 - `notify-webservice` needs `@nestjs-modules/mailer`, `nodemailer` and `handlebars` as dependencies of Postral.
+- `users-webservice` keeps ownerships in Mongo until their step is done, so until then it also needs a Mongoose connection.
 - `files-webservice` needs `sharp`, and `main.ts` must register `@fastify/multipart`. Without a `limits.fileSize` (30 MB in the UBS applications) it rejects uploads over 1 MB. Proxies in front need a matching `client_max_body_size`, whose nginx default is 1 MB.
 - The UI proxy (`infrastructure/config/postral-ui.conf`) must send the UBS paths to the payment app.
 
