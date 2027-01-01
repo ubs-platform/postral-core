@@ -63,15 +63,20 @@
     "@ubs-platform/cache-manager": "^10.2.0",
     "@ubs-platform/crud-base": "^10.2.0",
     "@ubs-platform/crud-base-common": "^10.2.0",
+    "@ubs-platform/cscd-webservice": "^10.2.0",
     "@ubs-platform/dynamic-queue": "^10.2.0",
     "@ubs-platform/feedback-common": "^10.2.0",
+    "@ubs-platform/feedback-webservice": "^10.2.0",
+    "@ubs-platform/files-webservice": "^10.2.0",
     "@ubs-platform/microservice-setup-util": "^10.2.0",
     "@ubs-platform/notify-common": "^10.2.0",
+    "@ubs-platform/notify-webservice": "^10.2.0",
     "@ubs-platform/social-common": "^10.2.0",
     "@ubs-platform/superlama-common": "^10.2.0",
     "@ubs-platform/users-common": "^10.2.0",
     "@ubs-platform/users-microservice-helper": "^10.2.0",
     "@ubs-platform/users-roles": "^10.2.0",
+    "@ubs-platform/users-webservice": "^10.2.0",
     "axios": "^1.20.0",
     "bcrypt": "^6.0.0",
     "big.js": "^7.0.1",
@@ -83,7 +88,7 @@
     "iyzipay": "^2.0.71",
     "kafkajs": "^2.2.4",
     "moment": "^2.31.0",
-    "mongoose": "^8.10.2",
+    "mongoose": "^9.13.6",
     "mysql2": "^3.24.4",
     "nodemailer": "^10.6.11",
     "passport": "^0.7.0",
@@ -160,6 +165,9 @@
   },
   "___overrideNotu": "TODO: Sonraki güncellemede multer sürümünü kontrol et, eğer nestjs tarafında yükseltilmişse buradaki sürümü de güncelle (Ya da override'ı kaldır)",
   "overrides": {
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "typeorm": {
+      "mongodb": "^7.9.1"
+    }
   }
 }

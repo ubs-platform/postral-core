@@ -9,7 +9,6 @@ import { EntityOwnershipService } from '@ubs-platform/users-microservice-helper'
 import { In, Like, Repository } from 'typeorm';
 import { ItemTaxMapper } from '../mapper/item-tax.mapper';
 import { UserAuthBackendDTO } from '@ubs-platform/users-common';
-import { FilterQuery } from 'mongoose';
 import { Optional } from '@ubs-platform/crud-base-common/utils';
 import { lastValueFrom } from 'rxjs';
 import { PostralConstants } from '../util/consts';
