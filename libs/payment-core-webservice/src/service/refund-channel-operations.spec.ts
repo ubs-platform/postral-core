@@ -22,10 +22,10 @@ describe('Refund channel operations', () => {
         }),
     ];
     const purchase = Object.assign(new PaymentFullDTO(), {
-        id: 'purchase', type: 'PURCHASE', paymentStatus: 'COMPLETED', totalAmount: 100, currency: 'TRY',
+        id: 'purchase', type: 'PURCHASE', paymentStatus: 'COMPLETED', totalAmount: 100, currency: 'TRY', items: [],
     });
     const refund = Object.assign(new PaymentFullDTO(), {
-        id: 'refund-payment', type: 'REFUND', paymentStatus: 'WAITING', totalAmount: 25, currency: 'TRY',
+        id: 'refund-payment', type: 'REFUND', paymentStatus: 'WAITING', totalAmount: 25, currency: 'TRY', items: [],
     });
     const request = Object.assign(new RefundRequestDTO(), { id: 'request' });
     const manager = { findOneOrFail: jest.fn(), findOne: jest.fn(), save: jest.fn() };

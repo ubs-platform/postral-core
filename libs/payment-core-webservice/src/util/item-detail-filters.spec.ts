@@ -17,7 +17,7 @@ describe('Item detail filters', () => {
     });
 
     it('rejects invalid physical filters', () => {
-        expect(() => itemDetailFilters(Object.assign({}, { isPhysical: 'yes' })))
+        expect(() => itemDetailFilters({ isPhysical: 'yes' } as any))
             .toThrow('isPhysical filter must be true or false');
     });
 });

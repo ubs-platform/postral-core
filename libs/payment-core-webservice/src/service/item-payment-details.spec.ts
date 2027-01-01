@@ -100,7 +100,7 @@ describe('Item details through payment persistence and search', () => {
         const expected = { ...criteria, isPhysical: false };
         await itemService.fetchAll(criteria);
         expect(itemRepo.find).toHaveBeenCalledWith({ where: expected });
-        expect(await crud.searchParams(criteria, { id: 'user', roles: [] }))
+        expect(await crud.searchParams(criteria, { id: 'user', roles: [] } as any))
             .toEqual(expected);
         await search.findItemsByCriteria(criteria);
         expect(paymentItemRepo.find).toHaveBeenCalledWith({ where: expected });

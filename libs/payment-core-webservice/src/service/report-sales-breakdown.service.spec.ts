@@ -22,7 +22,7 @@ describe('ReportDigestionService sales breakdown', () => {
     const itemRepo = { findOne: jest.fn(), save: jest.fn() };
     const platformRepo = { findOne: jest.fn(), save: jest.fn() };
     const externalRepo = { findOneBy: jest.fn() };
-    const reportRepo = { findOne: jest.fn(), save: jest.fn() };
+    const reportRepo = { findOne: jest.fn(), save: jest.fn(), manager: { transaction: jest.fn() } };
     const relations = { createQueryBuilder: jest.fn(), update: jest.fn(), find: jest.fn(), save: jest.fn() };
     const expenses = { find: jest.fn(), findOne: jest.fn(), save: jest.fn() };
     const taxGroups = { findOne: jest.fn(), save: jest.fn() };
@@ -67,6 +67,7 @@ describe('ReportDigestionService sales breakdown', () => {
             id: 'external', code: 'EXTERNAL', name: 'External marketplace',
         }));
         reportRepo.save.mockImplementation(async row => row);
+        reportRepo.manager.transaction.mockImplementation(async action => action({}));
         expenses.find.mockResolvedValue([]);
         expenses.findOne.mockResolvedValue(null);
         expenses.save.mockImplementation(async row => row);
@@ -80,6 +81,7 @@ describe('ReportDigestionService sales breakdown', () => {
         };
         relations.createQueryBuilder.mockReturnValue(builder);
         relations.save.mockImplementation(async row => row);
+        relations.update.mockResolvedValue({ affected: 0 });
         const module = await Test.createTestingModule({
             providers: [
                 ReportDigestionService,

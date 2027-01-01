@@ -8,11 +8,16 @@ import {
     ReportPaymentRelation,
     ReportExpense,
     PaymentChannelOperation,
+    ReportItem,
+    ReportPlatform,
+    ExternalPlatform,
 } from '@tk-postral/postral-entities';
 import { PaymentCommonService } from './payment-common.service';
 import { AppComissionService } from './app-commission.service';
 import { SellerPaymentOrderSearchService } from './transaction-search.service';
 import { AdminSettingsService } from './admin-settings.service';
+import { EventSenderService } from './event-management.service';
+import { SellerReportSetupService } from './seller-report-setup.service';
 import { AmountCalculationUtil } from '@tk-postral/common-utils';
 import { PLATFORM_COMISSION_TOTAL, REPORT_TOTAL, ITEM_CLASS_COMISSION_PREFIX, PAYMENT_SERVICE_FEE } from '@tk-postral/payment-common';
 
@@ -26,7 +31,6 @@ function makeReport(overrides: Partial<Report> = {}): Report {
     r.queryId = 'query-1';
     r.periodLabel = '2025-01-01';
     r.currency = 'TRY';
-    r.accountId = 'seller-1';
     r.reportType = 'SELLER';
     r.paymentCount = 0;
     r.totalSaleAmount = 0;
@@ -130,6 +134,11 @@ describe('ReportDigestionService', () => {
                 { provide: AppComissionService, useValue: comissionService },
                 { provide: SellerPaymentOrderSearchService, useValue: sellerPaymentOrderService },
                 { provide: AdminSettingsService, useValue: admSettings },
+                { provide: getRepositoryToken(ReportItem), useValue: makeRepoMock() },
+                { provide: getRepositoryToken(ReportPlatform), useValue: makeRepoMock() },
+                { provide: getRepositoryToken(ExternalPlatform), useValue: makeRepoMock() },
+                { provide: EventSenderService, useValue: {} },
+                { provide: SellerReportSetupService, useValue: {} },
             ],
         }).compile();
 
@@ -247,7 +256,6 @@ describe('ReportDigestionService', () => {
             const q = makeQuery({ ownerAccountId: 'PLATFORM', reportType: 'PLATFORM' });
             const r = makeReport({
                 id: 'platform-report-1',
-                accountId: 'PLATFORM',
                 reportType: 'PLATFORM',
                 query: q,
                 ...overrides,
@@ -334,54 +342,20 @@ describe('ReportDigestionService', () => {
             expect(report.paymentCount).toBe(1);
         });
 
-        it('[BUG FIX] netRevenueWithoutExpense, masraf kaydedildikten sonra doğru hesaplanır', async () => {
-            // expense (REPORT_TOTAL) = 20 TL olarak zaten kayıtlı olsun
-            const existingTotalExpense = Object.assign(new ReportExpense(), { expenseKey: REPORT_TOTAL, expenseAmount: 20 });
-            expenseRepo.findOne.mockImplementation(({ where }: any) => {
-                if (where.expenseKey === PLATFORM_COMISSION_TOTAL) return Promise.resolve(null);
-                if (where.expenseKey === REPORT_TOTAL) return Promise.resolve(null);
-                return Promise.resolve(null);
-            });
-            // save sonucunda REPORT_TOTAL için 100 dönsün (ilk komisyon 100)
-            expenseRepo.save.mockImplementation((entity: any) => {
-                if (entity && entity.expenseKey === REPORT_TOTAL) {
-                    entity.expenseAmount = 100;
-                }
-                return Promise.resolve(entity);
-            });
-            taxGroupRepo.findOne.mockResolvedValue(null);
-            taxGroupRepo.save.mockImplementation(e => Promise.resolve(e));
-            reportRepo.save.mockImplementation(e => Promise.resolve(e));
-
-            const payment = makePayment({ type: 'PURCHASE', items: [{ ...makePayment().items[0], appComissionAmount: 100 }] });
-            const report = makePlatformReport();
-            report.netRevenue = 0;   // save'den önce hesaplansın
-            report.netSaleAmount = 0;
+        // Masraflar komisyon raporunda değil, satıcı raporunda tutulur (bkz. updateExpensesForReport).
+        it('komisyon raporuna masraf yazmaz, net hakediş mevcut totalExpense ile hesaplanır', async () => {
+            setupExpenseRepoEmpty();
+            const payment = makePayment({ type: 'PURCHASE', items: [{ ...makePayment().items[0], appComissionAmount: 118 }] });
+            const report = makePlatformReport({ totalExpense: 10 });
 
             await service.digestComissionIncomeForReport(report, payment);
 
-            // netRevenueWithoutExpense = netRevenue - totalExpense
-            // totalExpense = 100 (save'den dönen expenseAmount)
-            expect(report.totalExpense).toBe(100);
-            expect(report.netRevenueWithoutExpense).toBe(AmountCalculationUtil.minusNumberValues(report.netRevenue, 100));
-            expect(report.netRevenueWithoutExpenseTaxed).toBe(AmountCalculationUtil.minusNumberValues(report.netSaleAmount, 100));
-        });
-
-        it('komisyon expense REPORT_TOTAL ve PLATFORM_COMISSION_TOTAL\'e yazılır', async () => {
-            expenseRepo.findOne.mockResolvedValue(null);
-            expenseRepo.save.mockImplementation(e => Promise.resolve(e));
-            taxGroupRepo.findOne.mockResolvedValue(null);
-            taxGroupRepo.save.mockImplementation(e => Promise.resolve(e));
-            reportRepo.save.mockImplementation(e => Promise.resolve(e));
-
-            const payment = makePayment({ type: 'PURCHASE', items: [{ ...makePayment().items[0], appComissionAmount: 75 }] });
-            const report = makePlatformReport();
-
-            await service.digestComissionIncomeForReport(report, payment);
-
-            const savedExpenseKeys = expenseRepo.save.mock.calls.map((call: any) => call[0]?.expenseKey);
-            expect(savedExpenseKeys).toContain(PLATFORM_COMISSION_TOTAL);
-            expect(savedExpenseKeys).toContain(REPORT_TOTAL);
+            expect(expenseRepo.save).not.toHaveBeenCalled();
+            expect(report.totalExpense).toBe(10);
+            expect(report.netSaleAmount).toBe(118);
+            expect(report.netRevenue).toBe(100);
+            expect(report.netRevenueWithoutExpense).toBe(90);
+            expect(report.netRevenueWithoutExpenseTaxed).toBe(108);
         });
     });
 

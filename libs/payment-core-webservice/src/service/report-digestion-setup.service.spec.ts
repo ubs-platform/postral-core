@@ -4,6 +4,7 @@ import {
     Report, ReportQuery, ReportTaxGroup, ReportPaymentRelation, ReportExpense, PaymentChannelOperation,
 } from '@tk-postral/postral-entities';
 import { ReportItem } from '@tk-postral/postral-entities/entity/report-item.entity';
+import { ExternalPlatform, ReportPlatform } from '@tk-postral/postral-entities';
 import { PaymentFullDTO } from '@tk-postral/payment-common';
 import { ReportDigestionService } from './report-digestion.service';
 import { SellerReportSetupService } from './seller-report-setup.service';
@@ -24,7 +25,7 @@ describe('Report digestion setup integration', () => {
             providers: [
                 ReportDigestionService,
                 { provide: getRepositoryToken(ReportQuery), useValue: queries },
-                ...[Report, ReportTaxGroup, ReportPaymentRelation, ReportExpense, PaymentChannelOperation, ReportItem]
+                ...[Report, ReportTaxGroup, ReportPaymentRelation, ReportExpense, PaymentChannelOperation, ReportItem, ReportPlatform, ExternalPlatform]
                     .map(entity => ({ provide: getRepositoryToken(entity), useValue: {} })),
                 ...[PaymentCommonService, AppComissionService, SellerPaymentOrderSearchService, AdminSettingsService, EventSenderService]
                     .map(provide => ({ provide, useValue: {} })),

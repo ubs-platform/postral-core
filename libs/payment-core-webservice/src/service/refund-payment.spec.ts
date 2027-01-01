@@ -107,6 +107,8 @@ describe('Refund payment persistence', () => {
         const result = await service.createRefundPayment(request);
         expect(result).toMatchObject({
             type: 'REFUND', totalAmount: 60, taxAmount: 10, paymentStatus: 'WAITING',
+        });
+        expect(savedPayment).toMatchObject({
             items: [{
                 originalPaymentItemId: 'book-item',
                 quantity: 1, totalAmount: 60, taxAmount: 10, taxPercent: 20, unTaxAmount: 50, appComissionAmount: 6,
@@ -114,7 +116,7 @@ describe('Refund payment persistence', () => {
             }],
         });
         expect(calculations.calculateTotalAmount).not.toHaveBeenCalled();
-        expect(result.items[0].id).toBeUndefined();
+        expect(savedPayment?.items[0].id).toBeUndefined();
         expect(original.items[0].originalPaymentItemId).toBeUndefined();
         expect(channels.startRefundPaymentOperationsForRefundRequest).toHaveBeenCalledWith(
             request, expect.objectContaining({ items: [expect.objectContaining({ originalPaymentItemId: 'book-item' })] }),

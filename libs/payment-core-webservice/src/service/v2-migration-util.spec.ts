@@ -1,3 +1,8 @@
+// Jest needs at least one test in the file; the old one below is disabled.
+describe('V2MigrationUtil', () => {
+    it.todo('fills missing payment snapshots from the real customer and seller data');
+});
+
 // import { V2MigrationUtil } from './v2-migration-util';
 
 // describe('V2MigrationUtil', () => {

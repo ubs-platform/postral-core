@@ -114,6 +114,7 @@ describe('Payment operation return URL', () => {
         id: 'payment',
         type: 'PURCHASE',
         totalAmount: 10,
+        items: [],
         captureInfo: {
             paymentChannelId: 'dummy-ecommerce',
             paidAmount: 10,
