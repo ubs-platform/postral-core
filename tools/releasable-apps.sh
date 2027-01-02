@@ -7,9 +7,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 for APP_DIR in apps/*/; do
     APP=$(basename "$APP_DIR")
 
-    ## TODO: Testo uygulaması hazır değil.
     ## TODO: Integration Iyzico uygulaması hazır değil. Tamamlanınca release edilecek.
-    if [ "$APP" = "testo" ] || [ "$APP" = "integration-iyzico" ]; then
+    if [ "$APP" = "integration-iyzico" ]; then
         continue
     fi
 

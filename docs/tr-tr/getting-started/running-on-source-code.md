@@ -9,13 +9,11 @@ npm run start <app-ismi>
 Postral tarafında aktif uygulamalar:
 
 - **payment**: ödeme yaşam döngüsü, ödeme kanal operasyonları, fatura, raporlama ve webhook akışları
-- **testo**: Postral akışlarını test eden uygulama; hala geliştiriliyor ve henüz tamamen hazır değil
 
 Örnek:
 
 ```
 npm run start payment
-npm run start testo
 ```
 
 ## UBS Mona platform bağımlılıkları

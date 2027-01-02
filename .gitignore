@@ -58,6 +58,8 @@ xr-generated
 infrastructure/mongo-data
 infrastructure/mariadb-data
 infrastructure/redis-data
+# database dumps, made by infrastructure/dbdump.sh
+infrastructure/postral*.sql
 # app-level local env files (see dev.env.example)
 apps/*/dev.env
 # settings of an installed Postral, with the copies the supervisor makes

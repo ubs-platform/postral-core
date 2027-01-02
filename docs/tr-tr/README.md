@@ -9,7 +9,6 @@ Postral Core, başlangıçta UBS Mona kod tabanından türetilmiş olsa da zaman
 Bu depodaki ana uygulamalar:
 
 - `payment`: ödeme başlatma, ödeme kanal operasyonları, fatura yönetimi, raporlama, webhook entegrasyonları.
-- `testo`: Postral içindeki akışları test eden uygulamadır. Hala üzerinde çalışıyoruz ve henüz tamamen hazır değildir.
 
 ## Platform bağımlılığı (UBS Mona)
 

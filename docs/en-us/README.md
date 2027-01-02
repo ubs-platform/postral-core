@@ -9,7 +9,6 @@ Postral Core started as a fork/derivative of UBS Mona, but now it is a separate 
 Main runtime apps in this repository:
 
 - `payment`: payment initialization, payment channel operations, invoice management, reporting, webhook integrations.
-- `testo`: flow testing app for Postral. It is still under active development and not fully ready yet.
 
 ## Platform dependency (UBS Mona)
 

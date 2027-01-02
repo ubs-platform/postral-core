@@ -1,17 +1,13 @@
 infrastructure
 node_modules
 tools
-yarn.lock
 dist
 .git
 .vscode
 docs
-notes
 uploads
 README.md
-OLD_README.md
 LICENSE
-resultante.txt
 hayalet-sevgilim.txt
 dev.env
 # has secrets
