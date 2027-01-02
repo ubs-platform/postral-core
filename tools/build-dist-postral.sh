@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Builds everything of an installed Postral All In One into dist_postral/:
-# the backend, the user interface (public) and the supervisor.
+# the backend, the user interface (public), the supervisor and Engine5.
 #
 #   --skip-ui       Keep the user interface of the last build
 #   --skip-backend  Keep main.js of the last build
 #   --lotus-web     Folder of lotus-web (default: ../lotus-web)
+#   --engine5       Folder of Engine5 (default: ../engine5go). The supervisor
+#                   always takes the client from ../engine5go
 #
 # postral.env is created once and never replaced. The modules are found in
 # node_modules of this repository, so the folder does not work elsewhere.
@@ -15,6 +17,7 @@ START_DIR=$PWD
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 TARGET="$PWD/dist_postral"
 LOTUS_WEB="$PWD/../lotus-web"
+ENGINE5="$PWD/../engine5go"
 UI=true
 BACKEND=true
 
@@ -26,6 +29,10 @@ while [[ $# -gt 0 ]]; do
             [[ -n "${2:-}" ]] || { echo "$1 needs a folder" >&2; exit 1; }
             [[ $2 = /* ]] && LOTUS_WEB=$2 || LOTUS_WEB="$START_DIR/$2"
             shift ;;
+        --engine5)
+            [[ -n "${2:-}" ]] || { echo "$1 needs a folder" >&2; exit 1; }
+            [[ $2 = /* ]] && ENGINE5=$2 || ENGINE5="$START_DIR/$2"
+            shift ;;
         *) echo "Unknown parameter: $1" >&2; exit 1 ;;
     esac
     shift
@@ -33,6 +40,10 @@ done
 
 if $UI && [[ ! -x "$LOTUS_WEB/tools/build-postral-ui.sh" ]]; then
     echo "lotus-web was not found in $LOTUS_WEB. Use --lotus-web or --skip-ui" >&2
+    exit 1
+fi
+if [[ ! -x "$ENGINE5/build.sh" ]]; then
+    echo "$ENGINE5 has no build.sh. Check out a branch there that has it (feature/go-supervisor until it is merged)" >&2
     exit 1
 fi
 mkdir -p "$TARGET"
@@ -47,6 +58,11 @@ echo "== Supervisor"
 supervisor/build.sh
 install_file supervisor/dist/postral-supervisor "$TARGET/postral-supervisor"
 install_file supervisor/dist/postral-supervisor.exe "$TARGET/postral-supervisor.exe"
+
+echo "== Engine5"
+"$ENGINE5/build.sh"
+install_file "$ENGINE5/dist/engine5" "$TARGET/engine5"
+install_file "$ENGINE5/dist/engine5.exe" "$TARGET/engine5.exe"
 
 if $BACKEND; then
     echo "== Backend"

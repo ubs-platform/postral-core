@@ -27,7 +27,7 @@ const PLATFORMS = {
     'linux-x64': {
         os: 'linux',
         cpu: 'x64',
-        supervisor: 'postral-supervisor',
+        programs: ['postral-supervisor', 'engine5'],
         node: `node-v${NODE_VERSION}-linux-x64.tar.xz`,
         nodeSha256:
             'd97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2',
@@ -35,7 +35,7 @@ const PLATFORMS = {
     'win-x64': {
         os: 'win32',
         cpu: 'x64',
-        supervisor: 'postral-supervisor.exe',
+        programs: ['postral-supervisor.exe', 'engine5.exe'],
         node: 'win-x64/node.exe',
         nodeSha256:
             'f691be7921d1e32d13307f3ed4ef16958d2ea36b69586c5a51043cbd220ca825',
@@ -203,7 +203,7 @@ async function makePackage(name) {
     fs.mkdirSync(target, { recursive: true });
 
     // By name: dist_postral also has the settings and logs of a developer.
-    for (const file of ['main.js', 'public', platform.supervisor]) {
+    for (const file of ['main.js', 'public', ...platform.programs]) {
         fs.cpSync(path.join(SOURCE, file), path.join(target, file), {
             recursive: true,
         });

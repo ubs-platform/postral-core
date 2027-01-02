@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -46,6 +47,8 @@ type Options struct {
 	EnvFile string
 	// Command starts the application, normally node with main.js.
 	Command []string
+	// Engine5 is the program to run when the file asks for an own Engine5.
+	Engine5 string
 	// Dir is the working directory of the application.
 	Dir string
 	// KeepAlive waits for a restart after a crash instead of ending. Without a
@@ -154,10 +157,19 @@ func (s *Supervisor) runOnce(ctx context.Context, onTrial bool, rolledBackAt str
 		return failed, err
 	}
 	values := envfile.Parse(string(content))
+	digest := envfile.Digest(values)
 	runID, token := randomText(), randomText()
 	env := environment{values}
 	status := Status{State: Starting, URL: env.userInterface()}
 	s.opts.OnStatus(status)
+	if env.get(ownBrokerVariable, "") == "true" {
+		broker, err := s.startBroker(ctx)
+		if err != nil {
+			return failed, err
+		}
+		defer broker.stop()
+		maps.Copy(values, broker.variables())
+	}
 
 	cmd := exec.Command(s.opts.Command[0], s.opts.Command[1:]...)
 	cmd.Dir = s.opts.Dir
@@ -174,7 +186,7 @@ func (s *Supervisor) runOnce(ctx context.Context, onTrial bool, rolledBackAt str
 	}
 	cmd.Env = append(cmd.Env,
 		envFileVariable+"="+s.opts.EnvFile,
-		envDigestVariable+"="+envfile.Digest(values),
+		envDigestVariable+"="+digest,
 		rolledBackAtVariable+"="+rolledBackAt,
 		runIDVariable+"="+runID,
 		tokenVariable+"="+token,

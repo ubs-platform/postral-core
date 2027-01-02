@@ -32,10 +32,11 @@ func run() int {
 	app := flag.String("app", "", "main.js of Postral (default: beside this program)")
 	env := flag.String("env", os.Getenv("POSTRAL_ENV_FILE"), "environment file (default: postral.env beside main.js, or POSTRAL_ENV_FILE)")
 	node := flag.String("node", "", "Node.js program (default: beside this program, then the one of the system)")
+	engine5 := flag.String("engine5", "", "Engine5 program for POSTRAL_OWN_ENGINE5=true (default: beside this program)")
 	noTray := flag.Bool("no-tray", false, "do not show a tray icon, and end when Postral crashes")
 	flag.Parse()
 
-	paths, err := findPaths(*app, *env, *node)
+	paths, err := findPaths(*app, *env, *node, *engine5)
 	var created *createdError
 	if errors.As(err, &created) {
 		if !*noTray && desktop.Available() {
@@ -85,6 +86,7 @@ func run() int {
 	defer stop()
 	options := supervise.Options{
 		EnvFile: paths.env, Command: []string{paths.node, paths.app}, Dir: filepath.Dir(paths.env),
+		Engine5:   paths.engine5,
 		KeepAlive: withTray, Output: output, Log: log,
 	}
 	if !withTray {
@@ -137,9 +139,10 @@ func (e *createdError) Error() string {
 		"\n\nFill in the database password and the password and e-mail of the first administrator, then start Postral Supervisor again."
 }
 
-type paths struct{ app, env, node string }
+// engine5 is empty when there is none, as it is optional.
+type paths struct{ app, env, node, engine5 string }
 
-func findPaths(app, env, node string) (paths, error) {
+func findPaths(app, env, node, engine5 string) (paths, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return paths{}, err
@@ -166,14 +169,22 @@ func findPaths(app, env, node string) (paths, error) {
 	if env, err = existing(env, "The environment file"); err != nil {
 		return paths{}, err
 	}
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
 	if node == "" {
-		node = "node"
-		if runtime.GOOS == "windows" {
-			node = "node.exe"
-		}
+		node = "node" + suffix
 		if beside := filepath.Join(folder, node); isFile(beside) {
 			node = beside
 		}
+	}
+	if engine5 != "" {
+		if engine5, err = existing(engine5, "Engine5"); err != nil {
+			return paths{}, err
+		}
+	} else if beside := filepath.Join(folder, "engine5"+suffix); isFile(beside) {
+		engine5 = beside
 	}
 	if node, err = exec.LookPath(node); err != nil {
 		return paths{}, fmt.Errorf("Node.js was not found: %w", err)
@@ -181,7 +192,7 @@ func findPaths(app, env, node string) (paths, error) {
 	if node, err = filepath.Abs(node); err != nil {
 		return paths{}, err
 	}
-	return paths{app: app, env: env, node: node}, nil
+	return paths{app: app, env: env, node: node, engine5: engine5}, nil
 }
 
 func existing(path, what string) (string, error) {

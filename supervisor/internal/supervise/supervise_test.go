@@ -17,6 +17,9 @@ import (
 
 // The test binary stands in for the application; MODE decides how it starts.
 func TestMain(m *testing.M) {
+	if os.Getenv("EXIT_WITH_STDIN") == "true" {
+		runFakeBroker()
+	}
 	if os.Getenv(runIDVariable) == "" {
 		os.Exit(m.Run())
 	}
@@ -34,6 +37,9 @@ func TestMain(m *testing.M) {
 		http.HandleFunc("/api/installation/run", func(w http.ResponseWriter, _ *http.Request) {
 			io.WriteString(w, os.Getenv(runIDVariable))
 		})
+		http.HandleFunc("/engine5", func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, os.Getenv("E5_HOST")+" "+os.Getenv("E5_PORT")+" "+os.Getenv("E5_AUTH_SECRET"))
+		})
 		http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(7) })
 		go func() {
 			fmt.Println(http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), nil))
@@ -45,6 +51,33 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 	}
 	log("stop")
+	os.Exit(0)
+}
+
+// runFakeBroker stands in for Engine5. An x as the first byte crashes it.
+func runFakeBroker() {
+	file, _ := os.OpenFile("broker.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	fmt.Fprintln(file, "start", os.Getenv("LISTEN_HOST"), os.Getenv("E5_PORT"), os.Getenv("AUTH_SECRET"))
+	listener, err := net.Listen("tcp", net.JoinHostPort(os.Getenv("LISTEN_HOST"), os.Getenv("E5_PORT")))
+	if err != nil {
+		os.Exit(1)
+	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				first := make([]byte, 1)
+				if conn.Read(first); first[0] == 'x' {
+					os.Exit(5)
+				}
+			}()
+		}
+	}()
+	io.Copy(io.Discard, os.Stdin)
+	fmt.Fprintln(file, "stop")
 	os.Exit(0)
 }
 
@@ -215,6 +248,67 @@ func TestKeepAliveWaitsForARestartAfterACrash(t *testing.T) {
 	f.Restart()
 	f.waitFor(Running)
 	f.expectLog("start crash false", "start one false")
+}
+
+func TestRunsItsOwnEngine5(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, false)
+	f.opts.Engine5 = os.Args[0]
+	brokerLog := func() []string {
+		content, _ := os.ReadFile(filepath.Join(f.dir, "broker.log"))
+		return strings.Split(strings.TrimSpace(string(content)), "\n")
+	}
+	f.write("one")
+	content, _ := os.ReadFile(f.opts.EnvFile)
+	// The address in the file belongs to another Engine5 and must not count.
+	os.WriteFile(f.opts.EnvFile, append(content, "POSTRAL_OWN_ENGINE5=true\nE5_HOST=example.com\nE5_PORT=1\n"...), 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { f.code <- f.Run(ctx) }()
+	f.waitFor(Running)
+
+	first := strings.Fields(brokerLog()[0])
+	if len(first) != 4 || first[1] != "127.0.0.1" || len(first[3]) != 48 {
+		t.Fatalf("started with %q", first)
+	}
+	response, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/engine5", f.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, _ := io.ReadAll(response.Body)
+	if want := strings.Join(first[1:], " "); string(seen) != want {
+		t.Fatalf("the application got %q, want %q", seen, want)
+	}
+
+	conn, err := net.Dial("tcp", net.JoinHostPort(first[1], first[2]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Write([]byte("x")) // crashes it
+	for range 200 {
+		if len(brokerLog()) == 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if log := brokerLog(); len(log) != 2 || log[1] != log[0] {
+		t.Fatalf("not started again in the same way: %q", log)
+	}
+	time.Sleep(200 * time.Millisecond) // until it reads its standard input
+	cancel()
+	f.expectCode(0)
+	if log := brokerLog(); log[len(log)-1] != "stop" {
+		t.Fatalf("still running: %q", log)
+	}
+}
+
+func TestFailsWithoutTheEngine5ItShouldRun(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, false)
+	os.WriteFile(f.opts.EnvFile, []byte("POSTRAL_OWN_ENGINE5=true\n"), 0o600)
+	if code := f.Run(context.Background()); code != 1 {
+		t.Fatalf("exit code %d", code)
+	}
 }
 
 func TestIsNotReadyWhenAnotherProgramHasThePort(t *testing.T) {

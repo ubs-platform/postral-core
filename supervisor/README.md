@@ -11,6 +11,7 @@ Put the program beside `main.js` and `postral.env` and start it. Without `postra
 | `-app` | `main.js` beside the program |
 | `-env` | `POSTRAL_ENV_FILE`, or `postral.env` beside `main.js` |
 | `-node` | `node` beside the program, then the one in `PATH` |
+| `-engine5` | `engine5` beside the program |
 | `-no-tray` | off; the icon is also left out when there is no desktop |
 
 - **With the icon**, a crash leaves the icon with a red dot, and Postral can be started again from its menu. The output goes to `postral.log` beside `postral.env` (10 MB, and one older part).
@@ -20,6 +21,10 @@ Put the program beside `main.js` and `postral.env` and start it. Without `postra
 - Only one supervisor runs for an environment file. Starting it once more opens the user interface.
 - Relative paths in `postral.env` start at the folder of that file.
 - "Quit Postral" stops Postral too.
+
+## Its own Engine5
+
+With `POSTRAL_OWN_ENGINE5=true` in `postral.env` the supervisor runs the Engine5 beside it before Postral, starts it again if it crashes, and closes it after Postral. It listens only on `127.0.0.1`, on a free port and with a secret that are new for every start, so the `E5_*` values of the file are not used. Other programs cannot use this Engine5; for that, set the variable to `false` and run one separately.
 
 ## How it talks to Postral
 
