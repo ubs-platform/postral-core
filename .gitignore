@@ -66,3 +66,5 @@ postral.env.*
 !postral.env.example
 # the built user interface, copied from lotus-web
 apps/payment/public
+# an All In One to try out, made by tools/build-dist-postral.sh
+/dist_postral

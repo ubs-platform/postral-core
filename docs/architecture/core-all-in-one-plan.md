@@ -48,6 +48,14 @@ An installed application reads `postral.env` beside `main.js`, or the file that 
 - All three files contain secrets and are created with mode 600 (an existing file keeps its mode). The process needs write permission for the folder.
 - To try it in development, set `POSTRAL_ENV_FILE`: every build empties `dist`, including a file placed there.
 
+### Trying an installation
+
+`npm run build:dist-postral` builds the backend, the user interface and the supervisor into `dist_postral/`, laid out as an installation. It needs `lotus-web` and `engine5go` beside this repository. `--skip-ui` and `--skip-backend` keep the last build of that part.
+
+- `postral.env` is created from the template with random secrets at the first build and is never replaced. Fill in the database password and the first administrator.
+- Then start `dist_postral/postral-supervisor`. Not while a separate UBS uses the same Engine5, and not on the port of one.
+- The modules come from `node_modules` of this repository, so the folder cannot be copied to another computer yet.
+
 ### User interface
 
 The All In One serves the built user interface itself when `public/index.html` exists beside `main.js`, or in the folder `POSTRAL_UI_DIRECTORY` names (`apps/payment/src/installation/user-interface.ts`). No nginx is needed then. Without the folder nothing changes.

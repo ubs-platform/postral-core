@@ -14,3 +14,5 @@ LICENSE
 resultante.txt
 hayalet-sevgilim.txt
 dev.env
+# has secrets
+dist_postral

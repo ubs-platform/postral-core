@@ -2,7 +2,8 @@
   "exclude": [
     "./tools",
     "./infrastructure",
-    "./dist"
+    "./dist",
+    "./dist_postral"
   ],
   "compilerOptions": {
     "module": "commonjs",
