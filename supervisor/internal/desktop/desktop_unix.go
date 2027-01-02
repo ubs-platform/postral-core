@@ -28,6 +28,9 @@ func Open(target string) error {
 	return nil
 }
 
+// Edit opens a text file for changes.
+func Edit(path string) error { return Open(path) }
+
 // Language is the language of the user, such as "tr".
 func Language() string {
 	for _, name := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
@@ -41,6 +44,9 @@ func Language() string {
 
 // ShowError tells the user why the program ends.
 func ShowError(message string) { fmt.Fprintln(os.Stderr, message) }
+
+// ShowMessage tells the user what to do next.
+func ShowMessage(message string) { fmt.Fprintln(os.Stderr, message) }
 
 // Lock holds the file until the process ends, or reports that another has it.
 func Lock(path string) (held bool, err error) {

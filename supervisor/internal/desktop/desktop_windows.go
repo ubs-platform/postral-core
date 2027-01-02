@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -27,6 +28,9 @@ func Open(target string) error {
 	return windows.ShellExecute(0, nil, path, nil, nil, windows.SW_SHOWNORMAL)
 }
 
+// Edit opens a text file for changes. No program belongs to .env files.
+func Edit(path string) error { return exec.Command("notepad.exe", path).Start() }
+
 // Language is the language of the user, such as "tr".
 func Language() string {
 	languages, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
@@ -38,14 +42,19 @@ func Language() string {
 }
 
 // ShowError tells the user why the program ends. There is no console.
-func ShowError(message string) {
+func ShowError(message string) { show(message, windows.MB_ICONERROR) }
+
+// ShowMessage tells the user what to do next.
+func ShowMessage(message string) { show(message, windows.MB_ICONINFORMATION) }
+
+func show(message string, icon uint32) {
 	fmt.Fprintln(os.Stderr, message)
 	if !Available() {
 		return
 	}
 	text, _ := windows.UTF16PtrFromString(message)
 	title, _ := windows.UTF16PtrFromString("Postral Supervisor")
-	_, _ = windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONERROR)
+	_, _ = windows.MessageBox(0, text, title, windows.MB_OK|icon)
 }
 
 // Lock holds the file until the process ends, or reports that another has it.

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ubs-platform/postral-core/supervisor/internal/desktop"
+	"github.com/ubs-platform/postral-core/supervisor/internal/envfile"
 	"github.com/ubs-platform/postral-core/supervisor/internal/logfile"
 	"github.com/ubs-platform/postral-core/supervisor/internal/supervise"
 	"github.com/ubs-platform/postral-core/supervisor/internal/tray"
@@ -34,6 +36,14 @@ func run() int {
 	flag.Parse()
 
 	paths, err := findPaths(*app, *env, *node)
+	var created *createdError
+	if errors.As(err, &created) {
+		if !*noTray && desktop.Available() {
+			_ = desktop.Edit(created.path)
+		}
+		desktop.ShowMessage(err.Error())
+		return 1
+	}
 	if err != nil {
 		desktop.ShowError(err.Error())
 		return 1
@@ -114,6 +124,19 @@ func (b both) Write(text []byte) (int, error) {
 	return b.log.Write(text)
 }
 
+// createdError ends the first start of an installation: the new file has no
+// database password yet.
+type createdError struct{ path string }
+
+func (e *createdError) Error() string {
+	if desktop.Language() == "tr" {
+		return "Ayar dosyası oluşturuldu: " + e.path +
+			"\n\nVeritabanı şifresini ve ilk yöneticinin şifresi ile e-postasını yazıp kaydedin, sonra Postral Supervisor'ı yeniden açın."
+	}
+	return "The environment file was created: " + e.path +
+		"\n\nFill in the database password and the password and e-mail of the first administrator, then start Postral Supervisor again."
+}
+
 type paths struct{ app, env, node string }
 
 func findPaths(app, env, node string) (paths, error) {
@@ -133,6 +156,12 @@ func findPaths(app, env, node string) (paths, error) {
 	}
 	if env == "" {
 		env = filepath.Join(filepath.Dir(app), "postral.env")
+	}
+	if template := filepath.Join(filepath.Dir(app), "postral.env.example"); !isFile(env) && isFile(template) {
+		if err := envfile.Create(template, env); err != nil {
+			return paths{}, err
+		}
+		return paths{}, &createdError{env}
 	}
 	if env, err = existing(env, "The environment file"); err != nil {
 		return paths{}, err

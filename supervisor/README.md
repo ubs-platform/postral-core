@@ -4,7 +4,7 @@ Starts an installed Postral (`node main.js`) with the values of `postral.env`, s
 
 ## Use
 
-Put the program beside `main.js` and `postral.env` and start it. Node.js has to be installed, or `node` / `node.exe` has to be in the same folder.
+Put the program beside `main.js` and `postral.env` and start it. Without `postral.env`, but with `postral.env.example`, it creates the file with new secrets, opens it to be filled in, and ends. Node.js has to be installed, or `node` / `node.exe` has to be in the same folder.
 
 | Option | Default |
 |---|---|

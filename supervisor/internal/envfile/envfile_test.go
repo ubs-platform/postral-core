@@ -99,3 +99,25 @@ func TestWriteKeepsTheModeAndStartsPrivate(t *testing.T) {
 		t.Fatalf("%s", content)
 	}
 }
+
+func TestCreateMakesSecretsAndKeepsAnExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "postral.env")
+	template := "../../../apps/payment/postral.env.example"
+	if err := Create(template, path); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := os.ReadFile(path)
+	values := Parse(string(first))
+	if len(values["NX_SECRET_JWT"]) != 64 || len(values["NX_SECRET_PW"]) != 64 || values["NX_SECRET_JWT"] == values["NX_SECRET_PW"] {
+		t.Fatalf("secrets %q and %q", values["NX_SECRET_JWT"], values["NX_SECRET_PW"])
+	}
+	if values["PORT"] != "3000" {
+		t.Fatal("the other values are missing")
+	}
+	if Create(template, path) == nil {
+		t.Fatal("replaced an existing file")
+	}
+	if second, _ := os.ReadFile(path); string(second) != string(first) {
+		t.Fatal("changed an existing file")
+	}
+}

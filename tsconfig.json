@@ -3,7 +3,8 @@
     "./tools",
     "./infrastructure",
     "./dist",
-    "./dist_postral"
+    "./dist_postral",
+    "./dist_packages"
   ],
   "compilerOptions": {
     "module": "commonjs",

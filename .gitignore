@@ -68,3 +68,4 @@ postral.env.*
 apps/payment/public
 # an All In One to try out, made by tools/build-dist-postral.sh
 /dist_postral
+/dist_packages

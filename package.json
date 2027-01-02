@@ -21,6 +21,7 @@
   "scripts": {
     "build": "nest build",
     "build:dist-postral": "tools/build-dist-postral.sh",
+    "package:postral": "tools/build-dist-postral.sh && node tools/package-postral.js",
     "format": "prettier --write \"apps/**/*.ts\" \"libs/**/*.ts\"",
     "xr": "node --inspect ./tools/xr.js",
     "xr:publish-libs": "node ./tools/xr.js publish-libs",

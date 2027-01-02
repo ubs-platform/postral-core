@@ -20,9 +20,11 @@ Work happens on the `feature/core-all-in-one` branch of `ubs-mona-mr`, `postral-
 | Serving the user interface without a proxy | Done |
 | iyzico as a webservice library inside the payment app | Done, sandbox only |
 | Supervisor in Go with a tray icon (`supervisor/`) | Done; the tray is not tested on Windows yet |
-| Own window instead of the browser, Windows service, downloading MariaDB, Engine5 and Node.js | Next |
+| Portable package for Linux and Windows with Node.js and the modules | Done, without Engine5 |
+| Engine5 in the package, started by the supervisor | Next |
+| Own window instead of the browser, Windows service | Next |
 | Docker Compose file for the All In One | Next |
-| Setup wizard, shown by the supervisor in the browser or in that window | Later |
+| Setup wizard, shown by the supervisor in the browser or in that window. Asks whether MariaDB is installed or installs one for Postral | Later |
 
 social, superlama, greenhat and ip-blocker are not part of the All In One.
 
@@ -54,7 +56,16 @@ An installed application reads `postral.env` beside `main.js`, or the file that 
 
 - `postral.env` is created from the template with random secrets at the first build and is never replaced. Fill in the database password and the first administrator.
 - Then start `dist_postral/postral-supervisor`. Not while a separate UBS uses the same Engine5, and not on the port of one.
-- The modules come from `node_modules` of this repository, so the folder cannot be copied to another computer yet.
+- The modules come from `node_modules` of this repository, so this folder cannot be copied to another computer. The package below can.
+
+### Portable package
+
+`npm run package:postral` builds `dist_postral` and makes `dist_packages/postral-linux-x64.tar.gz` and `postral-win-x64.zip` (`tools/package-postral.js`). They need only MariaDB and Engine5.
+
+- The modules are the ones `main.js` needs, copied from `node_modules` because some UBS packages are not on npm. UBS packages do not declare everything they import, so their code is searched too. A module that is loaded by name at run time has to be added to `HIDDEN_MODULES`.
+- Node.js and the modules with programs for the other system are downloaded and checked against checksums. Updating Node.js means changing the version and both checksums in that file.
+- `postral.env` of `dist_postral` is never packed. At the first start the supervisor creates one from the template with secrets of its own, opens it and ends.
+- Test a package in a folder outside this repository: inside it, Node.js finds missing modules in `node_modules` here.
 
 ### User interface
 

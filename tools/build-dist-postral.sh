@@ -7,7 +7,8 @@
 #   --lotus-web     Folder of lotus-web (default: ../lotus-web)
 #
 # postral.env is created once and never replaced. The modules are found in
-# node_modules of this repository, so the folder does not work elsewhere yet.
+# node_modules of this repository, so the folder does not work elsewhere.
+# tools/package-postral.js makes one that does.
 set -euo pipefail
 
 START_DIR=$PWD
