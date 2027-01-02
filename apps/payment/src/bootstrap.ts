@@ -9,7 +9,6 @@ import fastifyMultipart from '@fastify/multipart';
 import { isAllInOne } from './all-in-one';
 import {
     isSupervised,
-    sendToSupervisor,
     stopWithSupervisor,
 } from './installation/supervised-process';
 import {
@@ -52,5 +51,4 @@ export async function bootstrap() {
     Logger.log(
         `🚀 Application is running on: http://localhost:${port}/${globalPrefix}`,
     );
-    if (isSupervised()) sendToSupervisor('ready');
 }

@@ -46,7 +46,7 @@ export class EnvironmentSettingsController {
     @Post('restart')
     @HttpCode(202)
     @Roles(['ADMIN'])
-    restart(@CurrentUser() user: UserAuthBackendDTO): void {
-        this.service.restart(user.id);
+    restart(@CurrentUser() user: UserAuthBackendDTO): Promise<void> {
+        return this.service.restart(user.id);
     }
 }

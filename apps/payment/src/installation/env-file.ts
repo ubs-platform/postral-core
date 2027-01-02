@@ -37,10 +37,16 @@ export function readEnvFile(path: string): EnvValues {
     return parseEnv(readFileSync(path, 'utf8')) as EnvValues;
 }
 
-/** Same for files with the same values, whatever their comments and order. */
+/**
+ * Same for files with the same values, whatever their comments and order. The
+ * supervisor calculates it in the same way (`envfile.go`).
+ */
 export function envDigest(values: EnvValues): string {
-    const entries = Object.entries(values).sort(([a], [b]) => (a < b ? -1 : 1));
-    return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+    const hash = createHash('sha256');
+    for (const name of Object.keys(values).sort()) {
+        hash.update(`${name}\0${values[name]}\0`);
+    }
+    return hash.digest('hex');
 }
 
 /** Writes a value so that reading it gives the same value again. */

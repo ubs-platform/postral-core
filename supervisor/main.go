@@ -1,0 +1,169 @@
+// Postral Supervisor runs an installed Postral and shows it in the tray.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/ubs-platform/postral-core/supervisor/internal/desktop"
+	"github.com/ubs-platform/postral-core/supervisor/internal/logfile"
+	"github.com/ubs-platform/postral-core/supervisor/internal/supervise"
+	"github.com/ubs-platform/postral-core/supervisor/internal/tray"
+)
+
+const maxLogSize = 10 << 20
+
+func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	app := flag.String("app", "", "main.js of Postral (default: beside this program)")
+	env := flag.String("env", os.Getenv("POSTRAL_ENV_FILE"), "environment file (default: postral.env beside main.js, or POSTRAL_ENV_FILE)")
+	node := flag.String("node", "", "Node.js program (default: beside this program, then the one of the system)")
+	noTray := flag.Bool("no-tray", false, "do not show a tray icon, and end when Postral crashes")
+	flag.Parse()
+
+	paths, err := findPaths(*app, *env, *node)
+	if err != nil {
+		desktop.ShowError(err.Error())
+		return 1
+	}
+	withTray := !*noTray && desktop.Available()
+
+	held, err := desktop.Lock(paths.env + ".lock")
+	if err != nil {
+		desktop.ShowError(err.Error())
+		return 1
+	}
+	if held {
+		// Started once more from the menu: what the user wants is to see it.
+		if url := supervise.UserInterface(paths.env); withTray && url != "" {
+			if desktop.Open(url) == nil {
+				return 0
+			}
+		}
+		desktop.ShowError("Postral Supervisor is already running for " + paths.env)
+		return 1
+	}
+
+	var output io.Writer = os.Stdout
+	logPath := filepath.Join(filepath.Dir(paths.env), "postral.log")
+	// A service manager keeps the output itself. On Windows there is no output.
+	if withTray || runtime.GOOS == "windows" {
+		file, err := logfile.Open(logPath, maxLogSize)
+		if err != nil {
+			desktop.ShowError(err.Error())
+			return 1
+		}
+		output = both{file, os.Stdout}
+	}
+	log := func(format string, args ...any) {
+		fmt.Fprintf(output, "%s [Supervisor] %s\n", time.Now().Format(time.DateTime), fmt.Sprintf(format, args...))
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	options := supervise.Options{
+		EnvFile: paths.env, Command: []string{paths.node, paths.app}, Dir: filepath.Dir(paths.env),
+		KeepAlive: withTray, Output: output, Log: log,
+	}
+	if !withTray {
+		return supervise.New(options).Run(ctx)
+	}
+
+	var supervisor *supervise.Supervisor
+	icon := tray.New(desktop.Language(), tray.Actions{
+		Open:    func(url string) { openOrLog(url, log) },
+		Logs:    func() { openOrLog(logPath, log) },
+		Restart: func() { supervisor.Restart() },
+		Quit:    stop,
+	})
+	options.OnStatus = icon.SetStatus
+	supervisor = supervise.New(options)
+	code := make(chan int, 1)
+	go func() {
+		code <- supervisor.Run(ctx)
+		icon.Close()
+	}()
+	icon.Run()
+	stop() // the desktop can close the icon too, for example at a logoff
+	return <-code
+}
+
+func openOrLog(target string, log func(string, ...any)) {
+	if err := desktop.Open(target); err != nil {
+		log("Could not open %s: %v", target, err)
+	}
+}
+
+// both writes to the log and, where there is one, to the console.
+type both struct{ log, console io.Writer }
+
+func (b both) Write(text []byte) (int, error) {
+	_, _ = b.console.Write(text)
+	return b.log.Write(text)
+}
+
+type paths struct{ app, env, node string }
+
+func findPaths(app, env, node string) (paths, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return paths{}, err
+	}
+	if resolved, err := filepath.EvalSymlinks(program); err == nil {
+		program = resolved
+	}
+	folder := filepath.Dir(program)
+	if app == "" {
+		app = filepath.Join(folder, "main.js")
+	}
+	if app, err = existing(app, "Postral"); err != nil {
+		return paths{}, err
+	}
+	if env == "" {
+		env = filepath.Join(filepath.Dir(app), "postral.env")
+	}
+	if env, err = existing(env, "The environment file"); err != nil {
+		return paths{}, err
+	}
+	if node == "" {
+		node = "node"
+		if runtime.GOOS == "windows" {
+			node = "node.exe"
+		}
+		if beside := filepath.Join(folder, node); isFile(beside) {
+			node = beside
+		}
+	}
+	if node, err = exec.LookPath(node); err != nil {
+		return paths{}, fmt.Errorf("Node.js was not found: %w", err)
+	}
+	if node, err = filepath.Abs(node); err != nil {
+		return paths{}, err
+	}
+	return paths{app: app, env: env, node: node}, nil
+}
+
+func existing(path, what string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err == nil && !isFile(path) {
+		err = fmt.Errorf("%s was not found: %s", what, path)
+	}
+	return path, err
+}
+
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}

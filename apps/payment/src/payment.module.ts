@@ -7,6 +7,8 @@ import { PaymentsEntities } from '@tk-postral/postral-entities';
 import { isAllInOne, iyzicoServices, ubsServices } from './all-in-one';
 import { EnvironmentSettingsController } from './installation/environment-settings.controller';
 import { EnvironmentSettingsService } from './installation/environment-settings.service';
+import { InstallationController } from './installation/installation.controller';
+import { SupervisorClient } from './installation/supervisor-client';
 
 @Module({
     imports: [
@@ -34,8 +36,8 @@ import { EnvironmentSettingsService } from './installation/environment-settings.
         ...ubsServices(),
         ...iyzicoServices(),
     ],
-    controllers: [EnvironmentSettingsController],
-    providers: [EnvironmentSettingsService],
+    controllers: [EnvironmentSettingsController, InstallationController],
+    providers: [EnvironmentSettingsService, SupervisorClient],
     exports: [TypeOrmModule, PaymentCoreWebserviceModule],
 })
 export class PaymentModule {}

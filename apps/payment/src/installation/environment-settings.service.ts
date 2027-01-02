@@ -3,6 +3,7 @@ import {
     ConflictException,
     Injectable,
     Logger,
+    ServiceUnavailableException,
 } from '@nestjs/common';
 import type { EnvironmentSettingsDTO } from '@tk-postral/payment-common';
 import { randomUUID } from 'crypto';
@@ -17,16 +18,18 @@ import {
 import { EDITABLE_VARIABLES, invalidValue } from './environment-variables';
 import {
     isSupervised,
-    sendToSupervisor,
     SUPERVISED_ENV_DIGEST,
     SUPERVISED_ENV_FILE,
     SUPERVISED_ROLLED_BACK_AT,
 } from './supervised-process';
+import { SupervisorClient } from './supervisor-client';
 
 @Injectable()
 export class EnvironmentSettingsService {
     private readonly logger = new Logger(EnvironmentSettingsService.name);
     private readonly instanceId = randomUUID();
+
+    constructor(private readonly supervisor: SupervisorClient) {}
 
     status(): EnvironmentSettingsDTO {
         if (!this.available()) return { available: false };
@@ -68,11 +71,18 @@ export class EnvironmentSettingsService {
         return this.status();
     }
 
-    restart(userId: string): void {
+    /** The supervisor waits a moment, so that the response can be sent. */
+    async restart(userId: string): Promise<void> {
         this.requireAvailable();
         this.logger.log(`User ${userId} requested a restart`);
-        // Leaves time for the response to be sent.
-        setTimeout(() => sendToSupervisor('restart'), 300);
+        try {
+            await this.supervisor.restart();
+        } catch (error) {
+            this.logger.error(`Could not restart: ${String(error)}`);
+            throw new ServiceUnavailableException(
+                'The supervisor did not accept the restart',
+            );
+        }
     }
 
     private checkedChanges(input: unknown): Record<string, string | null> {

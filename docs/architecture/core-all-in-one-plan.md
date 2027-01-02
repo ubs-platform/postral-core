@@ -19,7 +19,10 @@ Work happens on the `feature/core-all-in-one` branch of `ubs-mona-mr`, `postral-
 | Environment file, editing it in the admin pages and restarting | Done |
 | Serving the user interface without a proxy | Done |
 | iyzico as a webservice library inside the payment app | Done, sandbox only |
-| Docker Compose file and installer for the All In One | Next |
+| Supervisor in Go with a tray icon (`supervisor/`) | Done; the tray is not tested on Windows yet |
+| Own window instead of the browser, Windows service, downloading MariaDB, Engine5 and Node.js | Next |
+| Docker Compose file for the All In One | Next |
+| Setup wizard, shown by the supervisor in the browser or in that window | Later |
 
 social, superlama, greenhat and ip-blocker are not part of the All In One.
 
@@ -38,10 +41,10 @@ social, superlama, greenhat and ip-blocker are not part of the All In One.
 
 An installed application reads `postral.env` beside `main.js`, or the file that `POSTRAL_ENV_FILE` names. `apps/payment/postral.env.example` is a template. Without such a file, as in Docker and in development, nothing below applies and the application runs as a single process.
 
-- With a file, the started process is only a supervisor (`apps/payment/src/installation/supervisor.ts`). It runs the same `main.js` again as a child with the values of the file, which win over the variables of the system. A later `run.sh` or `run.exe` therefore only has to start `node main.js`.
+- The Postral Supervisor (`supervisor/`, see its `README.md`) starts `node main.js` with the values of the file, which win over the variables of the system. `node main.js` started by hand uses the file too, but cannot restart itself, so the admin page is hidden.
 - An `ADMIN` can change the variables listed in `environment-variables.ts` and restart, under `/api/environment-settings`. `POSTRAL_ADMIN` cannot: whoever sets the database or the token secret can become any user. Secrets are never returned. Other variables are changed in the file by hand; the reasons are in that list.
 - After every successful start the file is copied to `postral.env.last-good`. When a restart requested in the admin pages fails, or is not ready within two minutes, that copy is restored, the failed file is kept as `postral.env.failed`, and the page says so. An unreachable Engine5 takes the full two minutes, an unreachable database about 30 seconds.
-- A crash at any other time ends the supervisor with the same exit code. Starting again after that is the job of the service manager.
+- A crash at any other time ends the supervisor with the same exit code. Starting again after that is the job of the service manager. With a tray icon the supervisor stays and offers the restart there.
 - All three files contain secrets and are created with mode 600 (an existing file keeps its mode). The process needs write permission for the folder.
 - To try it in development, set `POSTRAL_ENV_FILE`: every build empties `dist`, including a file placed there.
 

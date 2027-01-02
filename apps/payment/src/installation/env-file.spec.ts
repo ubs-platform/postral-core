@@ -71,6 +71,10 @@ describe('environment file', () => {
             envDigest(parseEnv(text) as Record<string, string>);
         expect(digest('A=1\nB=2')).toBe(digest('# x\nB=2\nA="1"'));
         expect(digest('A=1')).not.toBe(digest('A=2'));
+        // The same value is expected in envfile_test.go of the supervisor.
+        expect(digest('# x\nB=ş 2\nA="1"')).toBe(
+            '5702ff6c24751b066e09814bf0903490e8b9a47338f3a900ee24ee8c3c00cf91',
+        );
     });
 
     it('keeps the permissions of the file', () => {

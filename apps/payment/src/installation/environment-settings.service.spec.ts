@@ -1,4 +1,8 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+    BadRequestException,
+    ConflictException,
+    ServiceUnavailableException,
+} from '@nestjs/common';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -7,11 +11,12 @@ import { EnvironmentSettingsService } from './environment-settings.service';
 import {
     SUPERVISED_ENV_DIGEST,
     SUPERVISED_ENV_FILE,
+    SUPERVISED_RUN_ID,
 } from './supervised-process';
 
 describe('EnvironmentSettingsService', () => {
     const before = { ...process.env };
-    const send: unknown = Reflect.get(process, 'send');
+    const supervisor = { restart: jest.fn() };
     let dir: string;
     let path: string;
     let service: EnvironmentSettingsService;
@@ -26,13 +31,13 @@ describe('EnvironmentSettingsService', () => {
         process.env.POSTRAL_ALL_IN_ONE = 'true';
         process.env[SUPERVISED_ENV_FILE] = path;
         process.env[SUPERVISED_ENV_DIGEST] = envDigest(readEnvFile(path));
-        Object.assign(process, { send: jest.fn() });
-        service = new EnvironmentSettingsService();
+        process.env[SUPERVISED_RUN_ID] = 'run';
+        supervisor.restart.mockReset().mockResolvedValue(undefined);
+        service = new EnvironmentSettingsService(supervisor);
     });
 
     afterEach(() => {
         process.env = { ...before };
-        Object.assign(process, { send });
         rmSync(dir, { recursive: true });
     });
 
@@ -80,15 +85,24 @@ describe('EnvironmentSettingsService', () => {
         }
     });
 
+    it('reports when the supervisor does not accept a restart', async () => {
+        await service.restart('u');
+        supervisor.restart.mockRejectedValue(new Error('no listener'));
+        await expect(service.restart('u')).rejects.toThrow(
+            ServiceUnavailableException,
+        );
+    });
+
     it.each([
         ['without an environment file', SUPERVISED_ENV_FILE],
+        ['without the supervisor', SUPERVISED_RUN_ID],
         ['without the UBS services', 'POSTRAL_ALL_IN_ONE'],
-    ])('is not available %s', (_name, missing) => {
+    ])('is not available %s', async (_name, missing) => {
         delete process.env[missing];
         expect(service.status()).toEqual({ available: false });
         expect(() => service.update({ values: {} }, 'u')).toThrow(
             ConflictException,
         );
-        expect(() => service.restart('u')).toThrow(ConflictException);
+        await expect(service.restart('u')).rejects.toThrow(ConflictException);
     });
 });

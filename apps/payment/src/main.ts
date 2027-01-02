@@ -1,19 +1,14 @@
-import { findEnvFile } from './installation/env-file';
+import { findEnvFile, readEnvFile } from './installation/env-file';
 import { isSupervised } from './installation/supervised-process';
-import { Supervisor } from './installation/supervisor';
 
 /**
- * An installed application has an environment file. This process then only
- * supervises: it runs the same file again with the values of that file. In
- * Docker and in development there is no file and the application runs here.
+ * An installed application has an environment file. The Postral Supervisor
+ * (folder `supervisor`) starts this file with its values. Started by hand, the
+ * values are used too, but the application cannot restart itself.
  */
-const envFile = isSupervised() ? undefined : findEnvFile();
-if (envFile) {
-    const supervisor = new Supervisor({ envFile, script: process.argv[1] });
-    process.on('SIGINT', () => supervisor.shutdown());
-    process.on('SIGTERM', () => supervisor.shutdown());
-    supervisor.start();
-} else {
-    // Loaded only now: the modules read the environment while being imported.
-    void import('./bootstrap').then((m) => m.bootstrap());
+if (!isSupervised()) {
+    const envFile = findEnvFile();
+    if (envFile) Object.assign(process.env, readEnvFile(envFile));
 }
+// Loaded only now: the modules read the environment while being imported.
+void import('./bootstrap').then((m) => m.bootstrap());
